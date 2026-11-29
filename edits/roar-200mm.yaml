@@ -1,0 +1,56 @@
+# Detail edits for roar at --height 200 (coordinates are mm, read off `inspect` views).
+# Reference: Meshy render + source photo. Brows lost to skin; mouth pouch noisy.
+# The automatic enclosed-patch pass (prepare --enclosed 0.15) already turns the mouth pouch red.
+edits:
+  - name: left brow
+    # round 10: fuller brows (user). Faint brow strokes sit down to -22 in the skin/yellow margin;
+    # skin around the brows is ~-50, so bias 22 is safe. Area widened to the texture's brow extent.
+    region: {view: front, rect: [-8.6, 188.8, -1.2, 192.0]}
+    reclassify: {slots: [yellow, skin], bias: {yellow: 22}}
+    smooth: 2
+  - name: right brow
+    region: {view: front, rect: [1.2, 188.8, 8.6, 192.0]}
+    reclassify: {slots: [yellow, skin], bias: {yellow: 22}}
+    smooth: 2
+  - name: mouth cavity (partly enclosed rim and throat)
+    # Back of the pouch near the throat opening has openness 0.15-0.35 and kept a black patch.
+    # Selected by enclosure, not by a drawn shape, so it works from every angle. Teeth stay white.
+    region: {sphere: {center: [0, -7.5, 177.5], radius: 5}, enclosed: 0.35}
+    except: [white]
+    to: red
+  - name: tongue highlights
+    # Texture paints white/pink highlights on the tongue; visible from above (orbit el +35).
+    # Box sits between the teeth rows (upper z>179.3, lower z<175.6). A box alone also caught the
+    # outer lip corners (openness mostly >0.5) and painted a red rectangle on the face; the tongue
+    # specks measure 0.18-0.41, so limit to enclosed < 0.45.
+    region: {box: {min: [-3.3, -12.0, 175.7], max: [3.3, -2.0, 179.3]}, enclosed: 0.45}
+    only: [skin, white, black]
+    to: red
+    smooth: 1
+  # Lips and teeth are handled by named patches in parts/roar-200mm.yaml, not here.
+  # --- Round 2 (from user's below/above views). The model has NO teeth geometry: Meshy painted the
+  # teeth onto thin lip ledges. Sagittal cutaway: inspect --view left --section "x>-0.3".
+  - name: mouth interior inward surfaces
+    # Roof patch behind upper teeth, floor stripes, left wall. Their openness (~0.5) overlaps the
+    # outer lips, but they face the middle of the cavity and the lips face away from it.
+    region: {box: {min: [-2.9, -12.6, 175.0], max: [2.9, -6, 179.55]}, toward: {point: [0, -8.5, 177.5], min: 0.3}}
+    only: [skin, black]
+    to: red
+  - name: tongue streaks
+    # White texture streaks on the tongue front; z >= 175.45 keeps the recessed lower teeth (z 174.8-175.4).
+    region: {box: {min: [-2.9, -12.4, 175.45], max: [2.9, -6, 179.3]}, toward: {point: [0, -8.5, 177.5], min: 0.3}}
+    only: [white]
+    to: red
+  # --- Round 3: mouth floor. The front of the floor slopes up toward the lips, so it faces
+  # forward-up and `toward` the cavity middle misses it; select up-facing faces instead.
+  - name: floor behind lower teeth
+    # Behind the recessed lower teeth (y -11.9, facing forward, excluded by the up-facing test).
+    # x limited to +/-2.2 so the lip corners stay skin.
+    region: {box: {min: [-2.2, -11.85, 175.0], max: [2.2, -8, 177.0]}, normal: {dir: [0, 0, 1], min: 0.3}}
+    only: [skin, white, black]
+    to: red
+  - name: tongue front flecks
+    # Two ~0.1 mm2 white texture flecks on the tongue front (y -10.4, z 176), facing forward.
+    region: {box: {min: [-1.2, -10.9, 175.5], max: [1.2, -10.1, 176.5]}}
+    only: [white, skin]
+    to: red

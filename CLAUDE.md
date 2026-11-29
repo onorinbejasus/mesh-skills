@@ -1,0 +1,193 @@
+# Meshy → multi-tool color pipeline (CORE One+ INDX 8T, Prusa XL 5T)
+
+Turns a textured model (usually from Meshy) into a PrusaSlicer project for the
+Prusa CORE One+ INDX, with every triangle assigned to a filament that is
+actually loaded. **A human reviews and prints. Never upload G-code to, or start,
+any printer from this project.**
+
+## Printers
+`--printer NAME` picks `config/printers/NAME.yaml` (printer preset, print preset, physical printer,
+loaded slots). `indx` = CORE One+ INDX 8T HF0.4, physical printer "Indx"; `xl-025` = Prusa XL 5T with
+0.25 nozzles ("Cryo"), physical printer "My Precious", print profile "0.15mm STRUCTURAL @XLIS 0.25" with
+organic supports and **no wipe tower** (the user's choice, from their saved roar plate, 2026-11-25).
+Both printers use BiQu Cryo plates: filament presets must have a 35 °C bed (the user's "@ XL - Cryo",
+"@XL - Lower", "@XL - Reduced Wiping" and "- INDX" presets do; Generic and "Inland PLA - IDX" use 60 °C).
+PrusaSlicer 3.0.0-alpha15 is installed too (`/Applications/PrusaSlicer-3.0.0-alpha15.app`, its own config in
+`PrusaSlicer3-dev`); the pipeline stays on 2.9.7. 3.0 converts a 2.x project's config only when the model's
+`Application` metadata is exactly `PrusaSlicer-2.9.7` (otherwise: geometry only, paint dropped, no message from the
+CLI) and aborts on any filament option with fewer values than tools (`prusa_profiles.per_tool` pads them; 2.9's CLI
+also mis-slices short vectors). Its CLI `--load` takes JSON, not .ini. A 3.0 save keeps `mmu_segmentation`
+attributes (plus `Metadata/Slic3r_facets_annotation.json`), wraps the mesh in two component objects and puts the
+object extruder in `Metadata/PrusaSlicer3_project.json`; `userpaint.saved_base_extruder` reads both formats.
+Their presets and physical printers live in `~/Library/Application Support/PrusaSlicer` (bundle export:
+~/Downloads/PrusaSlicer_config_bundle.ini). `printer_config()` writes `physical_printer_settings_id`, so
+PrusaSlicer selects the physical printer when it opens a project. Never send to it.
+Parts and edits refer to slots by name, so they work on any printer. If a profile turns the wipe tower on,
+it is parked at (20, 20): the default spot overlaps a centered model and the PrusaSlicer CLI
+segfaults in its conflict check (the user then sees a "PrusaSlicer quit" dialog).
+Print-setting trials: `prepare --set KEY=VALUE --layer-range ZMIN:ZMAX=H`, or `indx_pipeline.py settings JOB
+--out NEW ...` to copy a job or a saved 3MF byte for byte with only the config and height ranges changed (no
+source model needed; keeps hand paint). `settings --keep-above Z` (`indx/trim.py`) cuts off everything below Z mm for a
+test print of the top, capped, with exact paint, painted supports, pin holes and shifted height ranges
+(PrusaSlicer's CLI `--cut` drops paint and its CLI un-sinks sunk objects). PrusaSlicer refuses height ranges with organic supports (use snug).
+Its time estimate ignores reheats: XL tool changes preheat the next tool ahead (`M104.1`), so `idle_temperature`
+(70 in the user's presets; it overrides `standby_temperature_delta`) mostly affects the first extrusion after a swap.
+When spools move between slots, jobs painted earlier keep the old slot numbers: `cut --printer xl-025
+--remap 1=3,2=4` (old=new) moves the paint, brush detail included (`userpaint.remap_code`).
+
+## Layout
+- `config/filaments.yaml`: what is loaded in INDX slots 1–8 (real spool color + PrusaSlicer filament preset). Ask the user to update it when spools change; don't guess.
+- `indx_pipeline.py`: the CLI. `prepare` is the only command.
+- `indx/colorize.py`: load, orient, scale, subdivide, sample texture, k-means color regions, filament choice, smoothing, island cleanup.
+- `indx/threemf.py`: writes the 3MF with PrusaSlicer MMU paint (`slic3rpe:mmu_segmentation`) and the embedded INDX config.
+- `indx/prusa_profiles.py`: flattens the user's PrusaSlicer presets (resolves `inherits` against the vendor bundle) so the CLI can slice.
+- `indx/blender_preview.py`: headless Blender front, side and back render (optional close-up focus).
+- `indx/cut.py`: cut planning and cutting into printable parts (see "Cutting into parts").
+- `jobs/<timestamp>-<name>/`: one folder per run.
+
+## Running
+```bash
+.venv/bin/python indx_pipeline.py prepare MODEL.glb --height 120
+```
+Useful flags: `--max-colors N` (fewer tool changes), `--slots 1,3,5` (restrict slots),
+`--regions 16` (color regions; 0 = per triangle), `--min-island 4` (mm²),
+`--max-edge 0.8` (subdivision target), `--base N` (infill slot), `--z-up` (CAD exports),
+`--open` (open the result in PrusaSlicer, only when the user asks).
+PrusaSlicer bakes that turn into the vertices when the user saves; `keep-paint` detects and undoes it (`userpaint.extract_overrides`). gouging-fire v8: the user painted the x<0 side of v7; `jobs/_gf/v8_build.py` snaps mostly-one-color groove panels, smooths edges at sub-triangle detail, mirrors part-to-twin-part, and `jobs/_gf/v8_checks.py` reports: user side unchanged %, mirror agreement, solid jutting triangles, colors per part. `--place-rot DEG` turns the object about Z in the 3MF build transform only, so edits keep working in the painted frame (gouging-fire: painted with the face on -y, placed with `--place-rot -47`; `jobs/_gf/make_edits.py` generates its edits, `jobs/_gf/colorize_shells.py` its per-shell colors from the OBJ's 23 shells).
+Untextured models with sculpted panel lines: paint whole panels bounded by the mesh's own grooves, not drawn
+polygons (the user rejected polygon paint that crossed the geometry's lines). `jobs/_gf/grooves.py` + `panels.py`
+split shells along concave grooves, `semantic.py` picks panels and mirrors them into a per-face slot map, and an
+edit region `labels: {file, ids}` (`indx/details.py`) paints it. Needs the same face order (no subdivision).
+gouging-fire pose 2 (`~/Downloads/pokemon-gouging-fire-with-2-poses/gouging_fire_pose_2.stl`, one merged shell, Y-up):
+`jobs/_gf2/` turns it z-up, decimates to 781k faces, then subdivides to 0.6 mm edges (`gf2_fine.ply`, 1.5M faces;
+decimation leaves long slivers that make drawn edges ragged). Panels: `panels.py 50`, then `resplit.py 30 12740`
+(splits the left shoulder fur off the body); `facefill.py` fills the face panels inside their sculpted rims;
+`semantic.py` writes `paint_labels.npy` for `edits/gouging-fire-pose2-107mm.yaml`.
+
+Each job writes `NAME.3mf` (open this in PrusaSlicer), `preview.png`, `REVIEW.md` and `report.json`.
+After a run, show the user the preview and the REVIEW.md numbers: time, grams per slot, tool changes, mean dE and warnings.
+
+**The workflow for any model** (6 stages: auto, review, rules, user strokes, keep-paint, hand off) is
+the table at the top of the `enhance-paint-details` skill. The user's command guide is `docs/WORKFLOW.md`;
+keep it in sync when commands or flags change. Name jobs `jobs/<model>-<height>mm-<printer>[-vN]`.
+`report.json` → `rerun` reproduces a job exactly (every input, absolute paths).
+
+**Which model does what:** routine runs whose command and flags are already decided go to the `job-runner`
+subagent (`.claude/agents/job-runner.md`, Sonnet; can't edit files or spawn agents; stops and reports on any
+failure). Debugging, code and config changes, choosing cut points or rules, and judging previews stay in the
+main session. Check its numbers before passing them on; the user reads the result from you.
+
+## Fixing small details (eyes, brows, mouths)
+Use the `enhance-paint-details` skill (`.claude/skills/enhance-paint-details/SKILL.md`).
+- `indx_pipeline.py inspect JOB` renders close-ups on a mm grid: texture, painted and xray
+  (enclosure) panels; `--angles` for a 3x3 orbit; `--section "y>-9"` for a cutaway.
+- `prepare` measures per-face openness (`indx/visibility.py`, needs embreex) and gives enclosed
+  cavities one filament (`--enclosed 0.15`, 0 = off). Meshy's texture inside cavities is a guess.
+- `prepare --edits edits/<model>-<height>mm.yaml` applies targeted region edits (`indx/details.py`).
+- `indx_pipeline.py segment JOB --center=... --radius R` splits a feature into numbered patches along
+  texture/shape edges (`indx/segment.py`). `prepare --parts parts/<model>-<height>mm.yaml` assigns named
+  patches to filaments, applied last. Prefer this for multi-part features (mouths, eyes, logos).
+- **Second pass:** `prepare` runs `indx/check.py` on every job: written expectations (`checks:` in the
+  parts file) plus generic warnings (specks and slivers everywhere; jags and straight box-edge cuts
+  inside parts and around strokes). Specks smaller than the nozzle can draw are merged first.
+  Results go into REVIEW.md, report.json and `inspect/check_violations.png`. `indx_pipeline.py check JOB`
+  re-runs it. Don't call a paint job done while it says FAIL.
+
+**Rule: fill each sculpted outline with its inside color** (the user's rule, 2026-11-28). An area enclosed by
+grooves/sharp ridges (`jobs/_gf/body140/regions3.py 12 30 OUT 7`: groove faces, closed by a 7-ring dilation)
+that is >= 80% one color with < 5 mm² of others is filled with that color out to the groove's middle
+(`fillreg.py`); skipped when the mirror region has the same other paint (deliberate). Then `despeck.py`
+(patches < 0.5 mm², 64 sub-triangles per face). What failed on gouging-fire's mask: color diffusion (frays the
+brow line, warps pupils) and snapping paint edges to nearby grooves (slivers wherever outlines converge).
+The user's newest strokes are restored verbatim after any rule.
+
+**Repairing a failed print** (2026-11-28, gouging-fire body at 140%: supports under the face plate and cream
+mustache wings failed): `jobs/_gf/body140/repair.py SRC.3mf OUT.3mf --cut 19=44 --cut 0,1=55` cuts each plate
+shell flat at a print height, keeps what's below minus everything that printed (voxel boolean, since the mask
+shell has pinched edges that manifold3d refuses), paints from the plate's own faces and flips each piece cut-face
+down. The user sands the print's ragged edge to the same height and glues. `showrepair.py` renders them in place.
+
+## The user's hand painting is authoritative
+The user may repaint in PrusaSlicer and save over a job's 3MF. **Never overwrite that.** `prepare`
+refuses to write into a job folder whose 3MF changed since it wrote it (sha256 in report.json). `indx_pipeline.py
+keep-paint JOB SAVED.3mf --out overrides/<model>.npz` backs the save up to `manual/` and turns their
+changes into an overrides file: exact per-triangle paint codes, including sub-triangle brush detail.
+`prepare --overrides FILE` applies it last, after every rule; checks skip those faces. Overrides
+only fit the same mesh (same model, --height, --max-edge); a fingerprint enforces it. Prepare new
+results into a new job folder (e.g. `-v2`) so the user's saved file stays untouched.
+
+## Features the texture doesn't have (sideburns, brow tips, ...)
+Meshy's texture is a guess. Where it has **no signal** for a feature (roar's sideburns are skin-colored
+and its geometry is smooth there), no rule or solver can infer the feature's extent: it must come
+from the user as a painted **area** (a line stroke only yields a thin strip). Workflow:
+1. User paints rough fills in PrusaSlicer on the latest job's 3MF and saves.
+2. `indx_pipeline.py keep-paint JOB SAVED.3mf --out overrides/<model>-strokes.npz --as-seeds`
+3. `prepare ... --overrides overrides/<model>.npz --overrides overrides/<model>-strokes.npz`
+   (repeatable: exact paint is applied verbatim and last; --as-seeds strokes go to the solver).
+Without a parts file, strokes are tidied between the slots they use and the slots they cover. The
+`labeling:` solver in the parts file (`indx/labeling.py`, graph cut with color, crease-aware
+distance and seeds) **tidies** the strokes. Outside the strokes nothing changes. Inside, it trims spikes
+and wobble from the rims of large fills and merges unprintable pinholes. Stroke pieces under 1 mm² are
+precise corrections and stay exact. It treats `lock_parts` results as fixed, is skipped when there are no
+strokes, and reports "painted against the texture" mm² for review. Letting it grow strokes outward
+added ~100 mm² of hair onto the forehead and eyelids: with no signal, growth just paints past the user's edge.
+keep-paint skips faces whose paint the job already carried (earlier exact overrides), so a save over
+a job that included overrides only yields the new strokes.
+
+## AI suggestions on gojo (`propose`)
+gojo = the user's Windows PC (Tailscale 100.83.95.11, `ssh gojo`, user tluci): Arc Pro B60 24 GB + Arc B580,
+both on Intel Arc driver 32.0.101.9175 (the gaming driver; the Arc Pro driver doesn't support the B580, and
+mixed versions put the B60 in error 31). Conda env `meshy-seg` (PyTorch XPU, transformers, Grounding DINO base
++ SAM 2.1 large) and `C:\Users\tluci\meshy-seg\serve.py` (source: `tools/gojo_seg/serve.py`; scp after edits).
+`indx_pipeline.py propose JOB --find "eyebrows=yellow"` (`indx/propose.py`) ray-casts 24 views with a face-id
+buffer, starts the service through an SSH tunnel, votes per face, and writes `overrides/JOB-ai.npz`
+(`source: ai`). Masks are cached per job, so re-voting needs no GPU. Windows' SSH server doesn't stop a
+session's programs on disconnect: the client stops every serve.py on start and exit. Never leave one running.
+AI suggestions are tidied like strokes but **checked like rules** (not excluded as hand paint). It finds faint
+features (roar brows: 79%, plus 56% of the user's painted brow ends); it can't find no-signal features
+(sideburns: correctly 0), and it can mistake shading for a feature (brow tail on the brow-ridge shadow). The user
+reviews `inspect/propose/` before suggestions go into a job. `jobs/roar-200mm-xl-v6-ai` is the experiment
+(v3 + AI brows; fails 4 brow checks: eyelid spill and two pockets).
+
+MCP server `gojo-seg` (`tools/gojo_mcp.py`, registered in `.mcp.json`, stdio): `gojo_status`, `segment_image`
+(any image + prompts; overlay in `jobs/_segment/`), `propose_features` (wraps propose). Use `segment_image` to
+turn the user's annotated screenshots or reference photos into regions. It must never print to stdout (protocol
+channel): tool code runs under redirect_stdout(stderr), and every ssh call uses stdin=DEVNULL.
+
+## Cutting into parts (`cut`)
+`indx_pipeline.py cut JOB --detach=x,y,z` (or `--find arm`, AI on gojo) splits pieces that print badly
+attached into separate painted objects, each turned to its print orientation, with pin holes as negative
+volumes. It writes `JOB-cut/` and never touches the job. Search and scoring are in `indx/cut.py` (seam
+visibility vs support scars, trapped supports and volume); the procedure is the `cut-for-printing` skill. The
+user decides what comes off: auto mode (no targets) only cuts where the cost model clearly gains, and it
+once proposed cutting the face off, so use `--avoid face` on figurines and review `seams.png`.
+`--find` asks serve.py with `max_box: 0.2` (drops detector boxes over 20% of the image: "arm" also boxes the
+whole figure, which swallowed the arm masks) and groups mask fragments within 4 mm into one target per limb.
+Seams are scored for visibility and shape (cheaper in folds, dearer on round bulges), and mirror-symmetric
+models get mirrored cut pairs. `--detach`/`--find` take the smallest piece holding the target (elbow point = forearm), and target mode drops
+cuts another cut made redundant. Split, open Meshy meshes work: touching shells count as one solid
+(`contact_links`), loose shells under 50 mm² ride with the main part, and loops over open edges are skipped.
+Tested on roar and on the kneeling figurine (`jobs/manfig-120mm-xl-cut-ai`, where cutting gains little).
+
+## Getting models from Meshy
+Use the `meshy-3d-printing` skill. This pipeline only needs a **textured GLB**:
+text-to-3d preview → refine (texture), or image-to-3d with texture. **Skip Meshy's
+`multi-color-print`.** This pipeline does the color segmentation itself, against the real
+filament inventory, so that stage would cost credits for nothing. Confirm paid stages
+with the user before spending.
+
+## Reading results
+- Mean dE under ~10 is a good match. Over ~20, the palette is missing a color.
+- "Suggested filaments" in the report lists colors the model wants that nothing loaded covers. Suggest loading one rather than accepting a poor match. Example: roar.glb went from dE 22.6 / 426 tool changes to 7.6 / 188 by adding a skin tone.
+- Tool changes drive print time. `--max-colors` and a larger `--min-island` reduce them.
+- Small details are protected on purpose. Island cleanup only merges small patches whose color is
+  close to their surroundings (shading noise), and a filament is used if it is clearly the better
+  match on at least 2 mm² of surface. Eyes, teeth and mouths survive. Check the close-up
+  (4th panel of preview.png) on figurines. Don't "fix" this with percentage-of-surface thresholds:
+  that is what removed roar's eyes and mouth in the first version.
+- Only the outer skin is painted. Infill uses the `--base` slot (default: most-used color).
+
+## Known limits
+- Meshy textures can have lighting baked in; shadows can map to a darker filament.
+- The preview render looks a bit desaturated next to the real filament colors. Judge colors in PrusaSlicer.
+- Supports and orientation are not set. The user handles those in PrusaSlicer.

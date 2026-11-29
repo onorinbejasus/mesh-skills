@@ -1,0 +1,30 @@
+# Python & virtual environment
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# macOS / editor junk
+.DS_Store
+.idea/
+.vscode/
+
+# Local machine config & permissions
+.claude/settings.local.json
+.mcp.json
+
+# Generated jobs, user saves, overrides, and large binary 3D/slice assets
+jobs/
+manual/
+overrides/
+*.3mf
+*.glb
+*.gltf
+*.obj
+*.mtl
+*.stl
+*.ply
+*.gcode
+*.bgcode
+*.npy
+*.npz

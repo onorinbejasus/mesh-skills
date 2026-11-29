@@ -1,0 +1,24 @@
+# What is physically loaded on the Prusa CORE One+ INDX (8 toolheads).
+# Update this whenever you swap a spool. The color matcher only uses slots
+# with loaded: true, and matches against `color`, so use the REAL spool color
+# (a photo-picked hex is fine), not the bright display colors PrusaSlicer uses.
+#
+#   color  : hex color of the actual filament
+#   preset : PrusaSlicer filament preset (your own user preset or a system one)
+
+printer:
+  preset: "Prusa CORE One INDX 8T HF0.4 nozzle - Home"
+  print_preset: "0.20mm Balanced ★ @COREONEINDX HF0.4"
+  # Physical printer entry in PrusaSlicer, used only as a hint in the report.
+  # The pipeline never uploads or starts a print.
+  physical_printer: "Indx"
+
+slots:
+  1: { name: "Black PLA",  color: "#1A1A1A", preset: "Generic PLA @COREONEINDX HF0.4", loaded: true }
+  2: { name: "Yellow PLA", color: "#F2D21B", preset: "Generic PLA @COREONEINDX HF0.4", loaded: true }
+  3: { name: "White PLA",  color: "#F2F2EE", preset: "Generic PLA @COREONEINDX HF0.4", loaded: true }
+  4: { name: "Purple PLA", color: "#6A3BA8", preset: "Generic PLA @COREONEINDX HF0.4", loaded: true }
+  5: { name: "Red PLA",    color: "#C8202A", preset: "Generic PLA @COREONEINDX HF0.4", loaded: true }
+  6: { name: "Green PLA",  color: "#2E9E44", preset: "Generic PLA @COREONEINDX HF0.4", loaded: true }
+  7: { name: "Orange PLA", color: "#F07A1A", preset: "Generic PLA @COREONEINDX HF0.4", loaded: true }
+  8: { name: "Blue PLA",   color: "#1F4FB8", preset: "Generic PLA @COREONEINDX HF0.4", loaded: true }

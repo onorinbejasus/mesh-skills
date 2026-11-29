@@ -1,0 +1,271 @@
+---
+name: enhance-paint-details
+description: Improve small painted details (eyes, brows, mouths, ears, logos, trim) on an INDX multicolor job after `indx_pipeline.py prepare`. Use when a painted model loses, blurs or miscolors features compared with the Meshy render or a reference photo, when color looks wrong from some angles, or when the user asks to fix, sharpen or enhance paint details.
+---
+
+# Enhance painted details
+
+Automatic matching works on color distance per triangle. It can't tell that a pale blond stroke
+is an eyebrow, and it can't know that the texture inside a mouth is a guess. This skill adds that
+judgment: inspect from many angles and from inside, compare with references, and write fixes that
+the pipeline re-applies every run. Never edit the 3MF by hand.
+
+## The workflow for any model (follow in order; stop as soon as the result is good)
+The user's guide with every command is `docs/WORKFLOW.md`. Each stage only fixes what the earlier
+ones can't; most models stop after stage 2 or 3.
+
+| Stage | Who | What | Output |
+|---|---|---|---|
+| 1. Auto | Claude | `prepare MODEL --height H --printer P --out jobs/<model>-<H>mm-<printer>` | job folder, PASS/FAIL, preview |
+| 2. Review | both | preview.png + REVIEW.md: dE, suggested filaments, warnings, close-up panel. Fix **inventory** first (a missing color is not a paint problem). | list of problem features |
+| 3. Rules | Claude | Features the texture or shape **does** carry: `edits/` (reclassify, enclosure) and `parts/` (segment, contour, band, shape features), plus `checks:` written from the user's description. Re-run into `-v2`, `-v3`... | PASS + renders |
+| 3b. AI (optional) | Claude | Faint features: `propose JOB --find "eyebrows=yellow"` on gojo. Review `inspect/propose/` with the user before `--overrides`. Not for no-signal features. | suggestions, checked like rules |
+| 4. Strokes | user | Features with **no signal** (no texture contrast, no fold): user paints rough fills in PrusaSlicer on the latest job and saves. | saved 3MF |
+| 5. Keep paint | Claude | `keep-paint JOB SAVED.3mf --out overrides/<model>-strokes.npz --as-seeds` (rough fills, tidied) or without `--as-seeds` (exact touch-ups). It backs up the save to `manual/` and skips paint the job already carried. Re-run with the printed command into a new folder. | PASS + renders |
+| 6. Hand off | user | Open the newest job in PrusaSlicer, check, slice and print. Claude never prints. | |
+
+What runs every time, with no setup: enclosed-cavity unification, merging of specks smaller than the
+nozzle can draw, generic checks (specks and slivers over the whole surface; jags and box-edge cuts
+inside parts and around strokes), and a guard that refuses to write into a job whose 3MF the user saved
+over. Strokes work without a parts file (the solver tidies them between the colors involved).
+Naming: `edits/` and `parts/` files are `<model>-<height>mm.yaml`. Coordinates are model mm at that height.
+
+**Prefer named parts over rules, and geometry over texture for their boundaries.** Define each part
+of a feature (mouth = lips, teeth, interior; eye = white, iris; logo = letters, outline) in a parts
+file. Where the shape defines the part, take the boundary from **geometry**: a level set of smoothed
+openness for a cavity rim, plus bands and flat cuts for teeth. Those edges are crisp. Texture patches
+(`segment`) follow the texture's noise and give ragged, bleeding edges; use them for parts that only
+the texture defines (a printed logo, a pupil). Rule edits (boxes, thresholds) cut across real parts;
+on roar a "fully open white faces are lip" rule notched the teeth. Keep `reclassify` edits for pale
+features like brows.
+
+**The user's annotations beat the texture.** Meshy paints features onto the wrong surface. Roar's
+texture had a white "teeth" band on the lower lip; the user's outline showed it is lip, with the real
+lower teeth just inside. When the user marks up a screenshot, encode their parts exactly.
+
+## Why details go wrong (diagnose before fixing)
+1. **Low contrast to a neighbor filament.** Example: blond brows on skin. The texture has the
+   feature but it matches the wrong filament.
+2. **Texture guessed in hidden areas.** Meshy paints by projecting images from outside cameras,
+   so mouth pouches, ear canals and nostrils get smeared, made-up color. Neither Meshy's
+   multi-view check nor a front view can see in there. Openness (below) measures this.
+3. **Front-only selection and checking.** Cavities are bigger than their openings: roar's mouth
+   pouch is about 172 mm², but a polygon drawn on the front view reached only 43% of it. Anything
+   checked from one angle is unverified.
+4. **Palette or nozzle limits.** No filament near the color, or a feature under ~0.8 mm. Edits
+   can't fix these; tell the user.
+
+## Tools
+
+**Check pass** (`indx/check.py`). The automatic second pass. `prepare` runs it on every job (the
+generic checks only, without a parts file), prints PASS/FAIL, writes it to REVIEW.md and report.json, and renders
+`inspect/check_violations.png` (each problem close up, offending faces magenta, failures first).
+Re-run anytime: `indx_pipeline.py check JOB` (exit code 1 on failure). Write expectations in the
+parts file's `checks:` list:
+```yaml
+checks:
+  - {name: ..., color: white, zone: {box: ...}, max_mm2: 0.05}          # color must NOT be here
+  - {name: ..., color: white, zone: {...}, min_fraction: 0.9, max_gap_mm2: 0.03}   # zone must BE this color
+  - {name: ..., part: lower teeth front, pieces: 1}                       # one connected piece
+```
+Zones use the same region keys as parts (box, sphere, normal, open, enclosed...) plus `part: name`.
+Write them as **anatomy rules from the user's annotations, independent of how the parts are built**,
+so they catch construction mistakes. Generic warnings run with no setup: specks (islands), slivers
+thinner than the nozzle, and **straight cuts** (color edges along a constant x/y/z plane with no
+texture change or fold, usually a region box edge showing).
+**Make every check fail once.** Inject the defect it guards against into a copy of the labels and
+confirm it fails. A percentage-only coverage rule missed a 0.07 mm² notch; `max_gap_mm2` caught it.
+
+**Segment + parts** (`indx/segment.py`). The preferred fix for multi-part features:
+```bash
+segment JOB --center=X,Y,Z --radius R --label mouth     # numbered views + patch table, prints the parts header
+prepare ... --parts parts/<model>-<height>mm.yaml        # applied last, after edits
+```
+The table gives each patch's area, **texture color** (the strongest naming clue: teeth were the only
+near-white patches), current filament mix, center, normal and openness. The views show numbers from
+front, above, below and both sides. A parts file maps names to patches and filaments:
+```yaml
+segment: {...exact line printed by segment...}
+signature: db45813b6c82        # prepare refuses to apply if the patches drift
+parts:
+  upper teeth: {patches: [10], to: white}
+  mouth interior: {patches: [...], to: red}
+```
+Parts can also be selected without patches (no `segment` section needed). Rules are applied in
+order and can refer to earlier parts:
+```yaml
+parts:
+  mouth opening: {region: {sphere: {center: [0,-10,177.5], radius: 6.5}},
+                  contour: {smooth: 60, below: 0.5, largest: true}, to: red}   # crisp rim
+  lips:          {region: {sphere: {...same...}}, not: [mouth opening], to: skin}
+  upper teeth:   {region: {box: {min: [-2.1,-14,179.0], max: [2.1,-6,180.25]}},
+                  band: {inside: lips, from: mouth opening, width: 2.6}, to: white}
+  lower teeth:   {region: {box: {min: [-2.3,-14,170], max: [2.3,-6,175.95]}},
+                  band: {inside: mouth opening, from: lips, width: 1.2}, to: white}
+```
+- `contour`: level set of openness smoothed N times. Pick the threshold by rendering 2-3 values
+  against the texture opening (`render_closeup(..., labels=...)`); 0.5 fit roar.
+- `band`: faces of one part within W mm (along the surface) of its edge with another. Pair it with a
+  flat cut in the region box for the other edge. A band alone only reached the underside of the teeth
+  ledge, not the visible front face.
+- **Teeth fronts face forward, like lips.** The lip contour puts them on the lip side. Define a teeth
+  row from the profile cut instead: a box over the strip behind the lip edge plus
+  `normal: {dir: [0,-1,0], min: 0.5}` for the front, and a thin up- or down-facing box for the biting
+  edge. Limit x to the teeth row's width. Roar's lower band along the contour sat on the floor shelf
+  and ran up the cheek walls; the user caught it from a side angle.
+- Check teeth and lips from the **side** (orbit az ±55) as well as the front: side angles show
+  whether a band climbs the cheeks.
+- `not`: exclude earlier parts, so small leftover pieces can't keep stale colors.
+Name only what matters; unnamed faces keep their automatic color. Defaults (k=1.5, a0=0.5)
+gave ~100 patches on a 5.5 mm mouth region, about 50 of them labeled. Raise `--k` for fewer, bigger patches.
+Patch ids depend on the model, `--height`, texture and settings; re-segment after any of those changes.
+
+**Openness / x-ray** (`indx/visibility.py`). `prepare` casts 48 rays from every face to measure
+how much open space it can see (0 = fully enclosed, 1 = fully open). This takes ~12 s for 1.8M
+faces with embreex. Enclosed patches (`--enclosed 0.15`, the default) automatically get their
+majority filament: on roar this made the whole mouth pouch red with no edit. The patches are
+listed in `report.json` → `enclosed_patches`.
+
+**Inspect** (`indx_pipeline.py inspect JOB ...`):
+```bash
+inspect JOB --center X,Y,Z --size MM                          # texture | painted, axis view + mm grid
+inspect JOB --center X,Y,Z --size MM --panels texture,painted,xray
+inspect JOB --center X,Y,Z --size MM --section "y>-9"         # cutaway: keep y>-9, look inside from the front
+inspect JOB --center X,Y,Z --size MM --view top|bottom|left|right|back
+inspect JOB --center X,Y,Z --size MM --angles                  # 3x3 orbit (painted); --panels texture for the source
+inspect JOB --view left --center=-0.3,-10.5,177.3 --size 9 --section "x>-0.3"   # profile (sagittal) cut
+```
+Use `--center=...` with an `=` when the first value is negative, or argparse rejects it.
+For cavities, also cut from above and below (`--view bottom --section "z>Z"` shows the roof,
+`--view top --section "z<Z"` the floor) and through the middle from the side. A profile cut
+shows what is lip, teeth and tongue, which front views can't.
+Each command prints the px-per-mm scale. **Use it when reading coordinates.** For a small
+feature, trace on a tight close-up (`--size 10` = 90 px/mm). In the xray panel, red/orange means
+enclosed and grey means open.
+
+## Loop
+1. **Look around the feature first.** Run an `--angles` orbit of each feature (painted, then
+   texture), plus a `--section` cutaway and the `xray` panel for anything that goes into the model.
+   Compare with the user's reference photo, then the Meshy render, then the texture panel, in that
+   order of trust. Meshy textures are often wrong inside cavities; follow the reference and say so.
+2. **Choose a fix per feature.** Multi-part feature: segment and name parts (above). Otherwise:
+
+   | Symptom | Edit |
+   |---|---|
+   | Feature in texture, missing in paint (pale brows) | `reclassify` between 2 slots with a `bias`. Keeps the texture's own shape. Measure the dE gap first; roar's brows needed 18 and background skin sat at about -40. |
+   | Cavity interior noisy or wrong (mouth, ear) | Region by **enclosure**, not by a drawn shape: `{sphere: {...}, enclosed: 0.35}` + `except: [white]` + `to: red`. Works from every angle. |
+   | Partly visible surfaces near an opening (tongue tip, inner lip) | `box` or `sphere` **plus** an `enclosed:` limit. Measure the openness of the target faces against the faces you must keep (load with `indx.details.load_state`), then put the threshold between them. |
+   | Patches inside a cavity at the same openness as the outer lips (roof, floor, walls near the opening) | `toward: {point: <middle of cavity>, min: 0.3}` selects faces that face the cavity's middle; outer lip surfaces face away. `normal: {dir, min}` selects by facing direction. |
+   | "Teeth" bleeding onto lips, or lips onto teeth | Use **parts**. Meshy models often have **no teeth geometry**, only white texture on thin lip ledges (check with a profile cut). Teeth and lips both face forward and are fully open, so no threshold separates them; the texture edge does. |
+   | Speckle on a clean area | `smooth: 1-2` on the region |
+   | Wrong color everywhere for a material | Inventory, not an edit: suggest a filament |
+   | Feature narrower than ~0.8 mm | Tell the user; suggest a larger print height |
+
+   A drawn polygon or box without an `enclosed:` / `min_facing` limit paints its exact shape onto
+   whatever surface it hits. On roar, a box for the tongue painted a red rectangle over the lip
+   corners. Only `reclassify` with no openness limit is safe with loose shapes.
+3. **Write edits** to `edits/<model>-<height>mm.yaml`. Coordinates are model mm and tied to that
+   `--height`. The full syntax is in the `indx/details.py` docstring.
+4. **Re-run** with the job's `rerun` command from `report.json`, plus `--edits FILE --out JOB-enhanced`.
+   Keep the original job for comparison.
+5. **Verify every edit.** First the check pass: it must PASS, and new straight-cut warnings deserve a
+   look. When the user reports a problem the checks missed, **add a check for it first**, confirm it
+   fails, then fix. Then the visual checks:
+   - The edit log's `changed mm²` is plausible for the feature.
+   - An `--angles` orbit of the feature: all 9 views, not just the front.
+   - An orbit or close-up of the **whole head or part**, so a region that spilled onto the
+     surface shows up.
+   - A `--section` cutaway for cavities.
+   - A **tight front close-up** (`--size 8`) of each feature, texture next to painted. Orbits at
+     feature scale were too small to show notches in roar's teeth; the user caught them.
+   Iterate at most ~3 times, then show the user the orbit sheets and let them decide.
+6. **Report** what changed per feature, what remains and why, and the new time, grams and tool
+   changes.
+
+## Shape features for hair and other sculpted detail
+- `thin: MM` / `thick: MM` select by shape diameter (inward ray length). Hair locks and strands are
+  thin (~1-4 mm); skull, forehead and cheeks are thick (11-27 mm on roar at 200 mm). Meshy often
+  paints lock undersides and tips skin-colored; `thin` finds them.
+- `close: {color, mm}` fills gaps narrower than ~2*mm in one color (scalp between locks, gaps
+  between brow strokes) without reaching wide areas (the forehead).
+- `closer: {to, than, by}` selects by texture color margin: pale hair over skin, faint brow strokes.
+  Add `smooth: N` to average the margin over ~0.5-1 mm before thresholding. Per-face tests leave
+  mottled edges and specks; the smoothed level set follows the texture's real shape (roar's brows:
+  skin < -40, brow >= -35, threshold -33; fringe: threshold -25).
+- **Rule order matters.** Gap closing and speck smoothing can bridge onto skin, so a "send stray
+  color back to skin" rule must run after them, as the last rule for that feature.
+- Texture-based checks must respect geometry. "Forehead stays skin" first flagged lock undersides
+  (0.8 mm thick, facing down) as forehead; adding `thick: 5` fixed the check, not the paint.
+
+## When the texture has no signal: ask for painted areas
+Before writing rules for a feature the user says is missing, measure whether the texture or the
+geometry carries it at all (compare the area's texture with neighboring skin and with the feature's
+color, and check for a crease). Roar's sideburns matched cheek skin (dE 2.2) on smooth geometry; the
+brows' texture already ended where the paint ended. **No rule or solver can invent that extent.**
+Don't place seed lines or draw boxes for it; ask the user for a rough painted fill in PrusaSlicer
+(keep-paint --as-seeds). The labeling solver then makes it solid and clean. Claude's seed lines only
+produced thin strips and stray blobs.
+
+## Checks and hand paint
+Checks skip the user's paint (exact overrides and stroke faces): their intent is authoritative. Measure
+generic pieces (specks/slivers) over **all** faces and skip pieces containing hand paint; excluding hand
+faces first fragments ordinary areas into fake specks (roar showed 34 such false warnings).
+Pieces with no other color around them are loose fragments of the mesh, not specks: Meshy's
+part-split GLBs carry thousands (the ManFigurine had 11,513 under 1 mm²). They get one report warning.
+
+## Second model lessons (ManFigurine, no parts file)
+- Multi-part GLBs load fine. dE 24.5 came from a navy hoodie with no navy loaded: the report's
+  suggested filaments said so (#03092E, 76%). That's an inventory answer, not paint work.
+- Before the speck merge, 17 contrasting specks under the 0.25 nozzle's footprint survived island
+  cleanup (it keeps high-contrast detail on purpose). The unprintable merge removes only what can't print.
+- A job's `rerun` must reproduce it. v5's had silently dropped `--edits`; reruns now carry every
+  input as an absolute path. To verify a refactor, re-run the newest job into the scratchpad and diff
+  labels against its state.npz (roar v5: 8 faces, 0.005 mm², all from the speck merge).
+
+## Don'ts
+- Don't relax `--min-island`, `--regions` or the size thresholds globally to rescue one feature.
+- Don't overwrite a project the user saved from PrusaSlicer; keep their paint with `keep-paint`.
+  `prepare` refuses to write into such a folder; never work around it by deleting the folder.
+- Don't upload or start prints. Opening the result in PrusaSlicer is fine when the user asks.
+- Don't reuse an edits file at a different `--height` without rescaling its coordinates.
+
+## Worked example
+`edits/roar-200mm.yaml`:
+- Brows: reclassify yellow vs skin, bias 18.
+- Mouth pouch: unified red automatically by the enclosed pass. One enclosure-based edit
+  (`enclosed: 0.35`) fixes the throat rim, and a box limited to `enclosed: 0.45` fixes the tongue
+  highlights.
+- Round 2, from the user's views from above and below: lip fronts painted as teeth (`open: 0.9` white
+  -> skin), and roof, floor and wall patches by `toward` the cavity's middle.
+- Round 3, floor: the front of a mouth floor slopes up toward the lips, so it faces forward-up and
+  `toward` the middle misses it. Use `normal: {dir: [0,0,1], min: 0.3}` behind the teeth line; the
+  teeth face forward and drop out on their own.
+- Round 4, front view: the round-2 lip rule had notched the teeth. Replaced by named texture patches;
+  the two lip rules were deleted from the edits file.
+- Round 5, the user's annotated screenshot: patch edges were ragged and red bled past the lips, and
+  the bottom white band was lip, not teeth. `parts/roar-200mm.yaml` now defines the mouth from
+  geometry (contour rim, `not` for lips, band + flat cut for the upper teeth). Edges are crisp.
+- Round 7, the user's 3/4 view: white spilled onto the lower lip corners past the teeth. The new check
+  pass flagged both corners (0.23 and 0.22 mm²). Fix: the lower teeth are bounded by the lip crease (a
+  concave fold): `band.barrier_deg: 25` stops the band at the lip line, and `crease_extent` ends the row
+  where the crease ends. crease_extent counts only crease chains of at least 0.2 mm, so stray folds
+  don't stretch it. Checks now PASS.
+- Round 8, the user's 3/4 views: skin wedges inside all four mouth corners. Corners open sideways, so
+  their inner walls (openness 0.5-0.9) fell on the lip side of the 0.5 rim. Wrote failing corner
+  checks first (1.78 / 1.73 mm²), then added corner parts: inside a box per corner, skin below a
+  smoothed openness of 0.8 becomes red. Lessons:
+  - **Make checks and parts agree on a boundary.** A corner rule at 0.85 against a lip check at 0.8
+    failed until both used one definition. The lip front is >= 0.9 open, so that's the lip check's line.
+  - **Don't threshold raw openness for an edge.** It zigzags into compact spiky patches on folded
+    surfaces, which a majority vote can't remove. Threshold a heavily smoothed field
+    (`contour: {smooth: 40}`) instead.
+  - Reproduce the user's camera angle (custom az/el shots) to turn their circled spots into coordinates.
+- Round 9: the 0.8 corner line put red on the lip's inner roll. Measured the lip roll at openness ~0.65 on
+  the side walls and lower corners and split the corner parts at z 179 (upper 0.8, side/lower 0.62).
+  **Parts draw on smoothed openness and checks test raw openness, so leave a tolerance band**
+  (red flagged at raw >= 0.7, skin at raw < 0.55), or the two fight over faces near the line.
+- Round 6, the user's side view: the lower band was on the floor shelf and cheek walls, while the real
+  teeth front (forward-facing strip behind the lower lip) was skin. The lower teeth are now that strip
+  plus its biting edge (box + `normal`), and the shelf is floor.
+
+Compare the orbit sheets in `jobs/example-roar-200mm-enhanced/inspect/`.

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "gojo-seg": {
+      "command": "/path/to/mesh-skills/.venv/bin/python",
+      "args": ["/path/to/mesh-skills/tools/gojo_mcp.py"]
+    }
+  }
+}

@@ -1,0 +1,11 @@
+PyMaxflow==1.3.2
+PyYAML==6.0.4
+embreex==4.4.0.post1
+manifold3d==3.5.5
+mcp==1.30.0
+networkx==3.6.1
+numpy==2.4.6
+pillow==13.0.0
+scipy==1.17.1
+shapely==2.2.0
+trimesh==5.2.2

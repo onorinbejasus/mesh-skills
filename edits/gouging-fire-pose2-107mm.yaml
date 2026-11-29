@@ -1,0 +1,46 @@
+# Gouging Fire pose 2 (gouging_fire_pose_2.stl, turned to z up, face toward -y, 107 mm tall, decimated to 781k faces).
+# Every part is a panel bounded by the sculpt's own grooves and joins (jobs/_gf2/panels.py); jobs/_gf2/semantic.py
+# assigns them to slots in jobs/_gf2/paint_labels.npy. Base color (body) is brown from the PLY.
+edits:
+- name: parts black
+  region:
+    labels:
+      file: jobs/_gf2/paint_labels.npy
+      ids: [1]
+  to: black
+- name: parts white
+  region:
+    labels:
+      file: jobs/_gf2/paint_labels.npy
+      ids: [2]
+  to: white
+- name: parts cream
+  region:
+    labels:
+      file: jobs/_gf2/paint_labels.npy
+      ids: [3]
+  to: cream
+- name: parts orange
+  region:
+    labels:
+      file: jobs/_gf2/paint_labels.npy
+      ids: [4]
+  to: orange
+- name: parts tan
+  region:
+    labels:
+      file: jobs/_gf2/paint_labels.npy
+      ids: [5]
+  to: tan
+- name: parts teal
+  region:
+    labels:
+      file: jobs/_gf2/paint_labels.npy
+      ids: [7]
+  to: teal
+- name: parts gray
+  region:
+    labels:
+      file: jobs/_gf2/paint_labels.npy
+      ids: [8]
+  to: gray

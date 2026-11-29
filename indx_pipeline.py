@@ -1,0 +1,1433 @@
+#!/usr/bin/env python3
+"""Meshy -> multi-tool color pipeline (CORE One+ INDX 8T, Prusa XL 5T, ...).
+
+Takes a textured model (GLB/OBJ, e.g. from Meshy), maps its colors onto the
+filaments currently loaded in the chosen printer (--printer indx|xl-025, see config/printers/), and produces a PrusaSlicer
+project for a human to review. It never uploads to or starts a printer.
+
+    .venv/bin/python indx_pipeline.py prepare model.glb --height 120
+    .venv/bin/python indx_pipeline.py prepare model.glb --height 120 --max-colors 5 --open
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import trimesh
+import yaml
+
+from indx import colorize as C
+from indx import details as D
+from indx import visibility as V
+from indx import segment as G
+from indx import check as K
+from indx import userpaint as UP
+from indx import labeling as LB
+from indx.threemf import mmu_code
+from indx import prusa_profiles as P
+from indx.threemf import write_painted_3mf
+
+ROOT = Path(__file__).resolve().parent
+PRUSASLICER = Path("/Applications/Original Prusa Drivers/PrusaSlicer.app/Contents/MacOS/PrusaSlicer")
+BLENDER = Path("/Applications/Blender.app/Contents/MacOS/Blender")
+
+
+def load_inventory(path: Path) -> tuple[dict, list[C.Slot]]:
+    data = yaml.safe_load(path.read_text())
+    slots = [C.Slot(int(k), v["name"], v["color"], v["preset"])
+             for k, v in sorted(data["slots"].items(), key=lambda kv: int(kv[0])) if v.get("loaded", True)]
+    return data, slots
+
+
+def printer_config(inv: dict, print_preset: str | None = None) -> dict[str, str]:
+    """Flat PrusaSlicer config for a printer inventory (config/printers/NAME.yaml): printer, print and
+    per-slot filament presets, real spool colors, the physical printer and the user's overrides."""
+    pr = inv["printer"]
+    all_slots = {int(k): v for k, v in inv["slots"].items()}
+    n_tools = len(P.resolve("printer", pr["preset"])["nozzle_diameter"].split(","))
+    fallback = next(iter(all_slots.values()))["preset"]
+    presets = [all_slots.get(i, {}).get("preset", fallback) for i in range(1, n_tools + 1)]
+    colours = [all_slots.get(i, {}).get("color", "#808080") for i in range(1, n_tools + 1)]
+    if max(all_slots) > n_tools:
+        raise SystemExit(f"inventory has slot {max(all_slots)} but {pr['preset']} has {n_tools} tools")
+    cfg = P.build_config(pr["preset"], print_preset or pr["print_preset"], presets, colours)
+    if cfg.get("wipe_tower") == "1":
+        # Tool-changer profiles (XL) purge into a wipe tower whose default spot overlaps a model
+        # centered on the bed; PrusaSlicer's conflict check then segfaults. Park it in a free corner.
+        cfg["wipe_tower_x"] = "20"
+        cfg["wipe_tower_y"] = "20"
+    for k, v in (pr.get("config_overrides") or {}).items():
+        cfg[k] = str(v)                       # per-printer settings the user chose (e.g. wipe tower off)
+    if pr.get("physical_printer"):
+        # PrusaSlicer selects this physical printer when it opens the project (it never uploads by itself)
+        cfg["physical_printer_settings_id"] = pr["physical_printer"]
+    return cfg
+
+
+def parse_layer_ranges(specs) -> list[tuple[float, float, float]]:
+    """'93:120=0.08' -> (93.0, 120.0, 0.08): print z 93..120 mm with 0.08 mm layers."""
+    out = []
+    for spec in specs or []:
+        zz, h = spec.split("=")
+        lo, hi = (float(x) for x in zz.split(":"))
+        if not (0 <= lo < hi) or not 0.03 <= float(h) <= 0.4:
+            raise SystemExit(f"bad --layer-range {spec!r} (want ZMIN:ZMAX=HEIGHT, e.g. 93:120=0.08)")
+        out.append((lo, hi, float(h)))
+    return out
+
+
+def _bed_size(cfg: dict[str, str], default: tuple[float, float] = (250.0, 210.0)) -> tuple[float, float]:
+    raw = cfg.get("bed_shape")
+    if not raw:
+        return default
+    pts = [tuple(map(float, p.split("x"))) for p in raw.split(",")]
+    return max(p[0] for p in pts), max(p[1] for p in pts)
+
+
+def slug(s: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9]+", "-", s).strip("-").lower() or "model"
+
+
+def lab_to_hex(lab: np.ndarray) -> str:
+    L, a, b = lab
+    fy = (L + 16) / 116
+    f = np.array([fy + a / 500, fy, fy - b / 200])
+    xyz = np.where(f > 6 / 29, f ** 3, 3 * (6 / 29) ** 2 * (f - 4 / 29)) * np.array([0.95047, 1.0, 1.08883])
+    m = np.array([[3.2404542, -1.5371385, -0.4985314], [-0.9692660, 1.8760108, 0.0415560],
+                  [0.0556434, -0.2040259, 1.0572252]])
+    rgb = C.linear_to_srgb(m @ xyz)
+    return "#" + "".join(f"{int(round(c * 255)):02X}" for c in rgb)
+
+
+def suggest_missing(face_rgb: np.ndarray, res: C.ColorResult, threshold: float = 20.0) -> list[dict]:
+    """Colors the model wants but no loaded filament covers well."""
+    lab = C.linear_to_lab(np.clip(face_rgb, 0, 1))
+    pal = np.stack([s.lab for s in res.used])
+    de = C.delta_e_2000(lab[:, None, :], pal[None, :, :]).min(1)
+    area = res.mesh.area_faces
+    bad = de > threshold
+    share = area[bad].sum() / area.sum()
+    if share < 0.03:
+        return []
+    from scipy.cluster.vq import kmeans2
+    k = min(3, int(bad.sum()))
+    cent, lbl = kmeans2(lab[bad], k, seed=1, minit="++")
+    out = []
+    for i in range(k):
+        sel = lbl == i
+        s = area[bad][sel].sum() / area.sum()
+        if s >= 0.02:
+            out.append({"hex": lab_to_hex(cent[i]), "surface_share": round(float(s), 3)})
+    return sorted(out, key=lambda d: -d["surface_share"])
+
+
+def render_preview(mesh: trimesh.Trimesh, face_hex: np.ndarray, out_png: Path, focus: str | None = None) -> Path | None:
+    if not BLENDER.exists():
+        return None
+    m = mesh.copy()
+    m.unmerge_vertices()  # one color per face, no blending across borders
+    uniq_hex, inv = np.unique(face_hex, return_inverse=True)
+    lut = np.array([[int(h[i:i + 2], 16) for i in (1, 3, 5)] + [255] for h in uniq_hex], np.uint8)
+    cols = lut[inv]
+    m.visual = trimesh.visual.ColorVisuals(m, vertex_colors=np.repeat(cols, 3, axis=0))
+    # Back to glTF Y-up for the importer.
+    m.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0]))
+    glb = out_png.with_suffix(".glb")
+    m.export(glb)
+    r = subprocess.run([str(BLENDER), "-b", "-P", str(ROOT / "indx/blender_preview.py"), "--", str(glb), str(out_png)]
+                       + ([focus] if focus else []),
+                       capture_output=True, text=True, timeout=600)
+    glb.unlink(missing_ok=True)
+    for p in out_png.parent.glob(out_png.stem + "_*.png"):
+        p.unlink()
+    if r.returncode or not out_png.exists():
+        print("  preview render failed:\n" + r.stdout[-1500:] + r.stderr[-1500:], file=sys.stderr)
+        return None
+    return out_png
+
+
+def slice_stats(gcode: Path) -> dict:
+    """Parse PrusaSlicer summary comments by reading only head + tail bytes (avoids loading 200+ MB G-code)."""
+    stats = {}
+    head_bytes, tail_bytes = 65_536, 524_288
+    size = gcode.stat().st_size
+    with gcode.open("rb") as f:
+        head = f.read(min(size, head_bytes)).decode("utf-8", errors="ignore")
+        if size > head_bytes:
+            f.seek(max(0, size - tail_bytes))
+            tail = f.read().decode("utf-8", errors="ignore")
+        else:
+            tail = ""
+    for line in tail.splitlines()[-2000:] + head.splitlines()[:400]:
+        if line.startswith("; filament used [g] ="):
+            stats["grams_per_slot"] = [float(x) for x in line.split("=")[1].split(",")]
+        elif line.startswith("; total toolchanges ="):
+            stats["toolchanges"] = int(line.split("=")[1])
+        elif line.startswith("; estimated printing time (normal mode) ="):
+            stats["print_time"] = line.split("=")[1].strip()
+        elif line.startswith("; total filament used [g] ="):
+            stats["total_grams"] = float(line.split("=")[1])
+    return stats
+
+
+def cmd_prepare(a: argparse.Namespace) -> int:
+    t0 = time.time()
+    if a.printer:
+        a.inventory = str(ROOT / "config/printers" / f"{a.printer}.yaml")
+    inv, slots = load_inventory(Path(a.inventory))
+    if a.slots:
+        allowed = {int(s) for s in a.slots.split(",")}
+        slots = [s for s in slots if s.slot in allowed]
+    pr = inv["printer"]
+    name = a.name or slug(Path(a.model).stem)
+    out = Path(a.out or ROOT / "jobs" / f"{time.strftime('%Y%m%d-%H%M')}-{name}")
+    for target in out.glob("*.3mf") if out.exists() else []:
+        # never overwrite a project the user may have repainted and saved (or the job state it was made from)
+        prev = json.loads((out / "report.json").read_text()).get("project_sha256") if (out / "report.json").exists() else None
+        if prev != hashlib.sha256(target.read_bytes()).hexdigest():
+            raise SystemExit(f"{target} was changed after this pipeline wrote it (your saved paint?). "
+                             f"Not touching {out}. Run keep-paint on it, then prepare into a new --out folder.")
+    out.mkdir(parents=True, exist_ok=True)
+
+    print(f"[1/5] Loading {a.model} at {a.height} mm tall")
+    mesh, face_rgb, info = C.load_model(a.model, a.height, y_up=not a.z_up, max_edge_mm=a.max_edge)
+    print(f"      {info['faces']:,} faces (from {info['source_faces']:,}, {info['subdivision_levels']} subdivision levels),"
+          f" size {' x '.join(map(str, info['size_mm']))} mm")
+
+    print(f"[2/5] Matching colors to {len(slots)} loaded filaments (max {a.max_colors})")
+    res = C.assign_colors(mesh, face_rgb, slots, max_colors=a.max_colors, smooth_iters=a.smooth,
+                          min_island_mm2=a.min_island, regions=a.regions)
+    total_area = sum(res.area_by_slot.values())
+    for s in res.used:
+        print(f"      T{s.slot} {s.name:<14} {s.color}  {100 * res.area_by_slot[s.slot] / total_area:5.1f}% of surface")
+    print(f"      mean color error dE={res.mean_delta_e:.1f}")
+    missing = suggest_missing(face_rgb, res)
+
+    # Cavities (mouth pouches, ear canals) are invisible to the cameras Meshy textures from,
+    # so their texture is a guess. Measure how enclosed every face is, then give each
+    # enclosed patch one consistent filament instead of per-triangle noise.
+    open_frac, enclosed_log, edit_log = None, [], []
+    D.CONTEXT.update(true_lab=res.true_lab, slots=slots)
+    if a.enclosed > 0:
+        open_frac = V.openness(mesh, verbose=True)
+        res.face_slot, enclosed_log = V.unify_enclosed(mesh, res.face_slot, open_frac, threshold=a.enclosed)
+        for e in enclosed_log[:6]:
+            print(f"      enclosed patch at {e['center_mm']} ({e['area_mm2']} mm²) -> T{e['slot']},"
+                  f" changed {e['changed_mm2']} mm²")
+    if a.edits:
+        edits = D.load_edits(Path(a.edits))
+        print(f"      applying {len(edits)} detail edits from {a.edits}")
+        res.face_slot, edit_log = D.apply_edits(mesh, res.face_slot, res.true_lab, slots, edits, open_frac)
+        for e in edit_log:
+            print(f"        {e['name']:<24} selected {e['selected_mm2']:7.1f} mm²  changed {e['changed_mm2']:7.1f} mm²")
+    ovs = [UP.load_overrides(Path(f), mesh.vertices, mesh.faces) for f in (a.overrides or [])]
+    parts_log, part_masks, pdata = [], {}, None
+    if a.parts:
+        pdata = yaml.safe_load(Path(a.parts).read_text())
+        patches = None
+        if "segment" in pdata:
+            patches = G.segment(mesh, res.true_lab, open_frac, G.SegmentSpec.from_dict(pdata["segment"]))
+        res.face_slot, parts_log, part_masks = G.apply_parts(mesh, res.face_slot, patches, pdata.get("parts") or {},
+                                                 lambda r: D.resolve_slot(r, slots), open_frac,
+                                                 pdata.get("signature"), D.select)
+        print(f"      applying {len(parts_log)} named parts from {a.parts}")
+        for e in parts_log:
+            print(f"        {e['name']:<24} {e['mm2']:7.1f} mm²  changed {e['changed_faces']:,} faces")
+    labeling_log = []
+    has_rough = any(ov["as_seeds"] for ov in ovs)
+    label_specs = list((pdata or {}).get("labeling") or [])
+    if has_rough and not label_specs:
+        # No labeling spec (a new model without a parts file): tidy the strokes between the colors they
+        # use and the colors they paint over. Everything outside the strokes stays as it is (tidy mode).
+        under = set()
+        for ov in ovs:
+            if ov["as_seeds"]:
+                under.update(int(x) for x in np.unique(res.face_slot[ov["faces"]]))
+                under.update(int(x) for x in np.unique(ov["slot"]))
+        label_specs = [{"name": "your strokes", "labels": sorted(under), "region": {}}]
+        print(f"      no labeling spec: tidying your strokes between slots {sorted(under)}")
+    if label_specs:
+        # seeded whole-surface labeling (indx/labeling.py); the user's strokes are seeds
+        # Map each seeded face to its latest slot so overlapping override files never conflict.
+        seed_slot = np.full(len(res.face_slot), -1, int)
+        for ov in ovs:
+            if ov["as_seeds"]:
+                # rough strokes: paint them, then seed only their interior so the solver tidies the rims
+                res.face_slot[ov["faces"]] = ov["slot"]
+                stroke = np.zeros(len(res.face_slot), bool)
+                stroke[ov["faces"]] = True
+                rim = G._dilate(mesh, ~stroke, 2) & stroke
+                # small stroke pieces (< 1 mm²) are precise corrections: keep them whole, tidy only large fills
+                from scipy.sparse.csgraph import connected_components as _cc
+                from scipy import sparse as _sp
+                adj_ = mesh.face_adjacency
+                same_ = stroke[adj_[:, 0]] & stroke[adj_[:, 1]] & (res.face_slot[adj_[:, 0]] == res.face_slot[adj_[:, 1]])
+                g_ = _sp.coo_matrix((np.ones(same_.sum()), (adj_[same_, 0], adj_[same_, 1])),
+                                    shape=(len(stroke), len(stroke)))
+                _, comp_ = _cc(g_, directed=False)
+                carea_ = np.bincount(comp_[stroke], weights=mesh.area_faces[stroke], minlength=comp_.max() + 1)
+                rim &= carea_[comp_] >= 1.0
+                # Clear earlier seeds on faces covered by this rough stroke, then set interior seeds.
+                seed_slot[stroke] = -1
+                interior = stroke & ~rim
+                seed_slot[interior] = res.face_slot[interior]
+            else:
+                seed_slot[ov["faces"]] = ov["slot"]
+        stroke_seeds = {int(s_): np.where(seed_slot == s_)[0] for s_ in np.unique(seed_slot[seed_slot >= 0])}
+        rough_faces = np.concatenate([ov["faces"] for ov in ovs if ov["as_seeds"]]) if has_rough else None
+        for k, spec_d in enumerate(label_specs):
+            if not has_rough and not spec_d.get("seeds"):
+                print(f"      labeling '{spec_d.get('name', k + 1)}' skipped: no rough strokes or seeds yet "
+                      "(the solver needs intent input; see keep-paint --as-seeds)")
+                continue
+            spec = LB.LabelingSpec.from_dict(spec_d)
+            seeds_k = {kk: vv.copy() for kk, vv in stroke_seeds.items()}
+            # parts named in lock_parts are deliberate decisions: their results seed the solver
+            for pname in spec_d.get("lock_parts") or []:
+                pm = part_masks[pname]
+                to_slot = D.resolve_slot(pdata["parts"][pname]["to"], slots).slot
+                fl = np.where(pm & (res.face_slot == to_slot))[0]
+                seeds_k[to_slot] = np.concatenate([seeds_k.get(to_slot, np.array([], int)), fl])
+            res.face_slot, linfo = LB.run_labeling(mesh, res.face_slot, res.true_lab, spec, D.select,
+                                                   lambda r: D.resolve_slot(r, slots), seeds_k, open_frac,
+                                                   focus_faces=rough_faces)
+            against = linfo.pop("against_texture_faces")
+            linfo["name"] = spec_d.get("name", f"labeling {k + 1}")
+            linfo["against_texture_mm2"] = round(float(mesh.area_faces[against].sum()), 2)
+            labeling_log.append(linfo)
+            part_masks[f"labeling:{linfo['name']}"] = np.zeros(len(res.face_slot), bool)
+            if spec_d.get("region"):
+                part_masks[f"labeling:{linfo['name']}"][D.select(mesh, spec.region, open_frac)] = True
+            else:   # default spec: audit around the strokes, not the whole model
+                rm = np.zeros(len(res.face_slot), bool)
+                rm[rough_faces] = True
+                part_masks[f"labeling:{linfo['name']}"] = G._dilate(mesh, rm, 6)
+            print(f"      labeling '{linfo['name']}': {linfo['faces']:,} faces, {linfo['explicit_seeds']:,} stroke/point/locked seeds, "
+                  f"{linfo['auto_seeds']:,} confident seeds, changed {linfo['changed']:,}; "
+                  f"{linfo['against_texture_mm2']} mm² painted against the texture (review these)")
+    # specks smaller than the nozzle can draw: merge them (user strokes are protected)
+    nozzle = float(P.resolve("printer", pr["preset"])["nozzle_diameter"].split(",")[0])
+    speck_mm2 = max(0.04, 0.6 * nozzle ** 2)
+    protect = np.zeros(len(res.face_slot), bool)
+    for ov in ovs:
+        if ov["source"] != "ai":
+            protect[ov["faces"]] = True
+    res.face_slot, n_specks, speck_area = C.merge_unprintable(mesh, res.face_slot, speck_mm2, protect)
+    print(f"      merged {n_specks:,} unprintable specks (< {speck_mm2:.2f} mm², {speck_area:.1f} mm² total)")
+    face_codes, override_info = {}, None
+    exact = [(f, ov) for f, ov in zip(a.overrides or [], ovs) if not ov["as_seeds"]]
+    if exact:
+        res.face_slot = res.face_slot.copy()
+        for f, ov in exact:
+            res.face_slot[ov["faces"]] = ov["slot"]
+            face_codes.update({int(i): str(cd) for i, cd in zip(ov["faces"], ov["codes"])})
+        override_info = {"files": [str(Path(f).resolve()) for f, _ in exact], "faces": len(face_codes)}
+        print(f"      keeping {len(face_codes):,} hand-painted faces from {', '.join(f for f, _ in exact)}")
+    rough_files = [str(Path(f).resolve()) for f, ov in zip(a.overrides or [], ovs) if ov["as_seeds"]]
+    if rough_files:
+        override_info = dict(override_info or {"files": [], "faces": 0}, stroke_files=rough_files)
+    # recount after every stage that changes labels
+    area = mesh.area_faces
+    by_slot = {s.slot: s for s in slots}
+    res.area_by_slot = {int(k): float(area[res.face_slot == k].sum()) for k in np.unique(res.face_slot)}
+    res.used = [by_slot[k] for k in sorted(res.area_by_slot, key=lambda k: -res.area_by_slot[k])]
+    pal = {s.slot: s.lab for s in slots}
+    de = C.delta_e_2000(res.true_lab, np.stack([pal[k] for k in res.face_slot]))
+    res.mean_delta_e = float((de * area).sum() / area.sum())
+    total_area = sum(res.area_by_slot.values())
+    D.save_state(out, mesh, res.face_slot, res.true_lab, slots, open_frac)
+
+    # generic checks (specks, slivers, jagged edges) always run; a parts file adds written expectations.
+    # the user's intent is authoritative: exact paint and rough strokes are excluded from the checks
+    # (anything the solver adds beyond the strokes is still checked)
+    hand = set(face_codes)
+    for ov in ovs:
+        if ov["as_seeds"] and ov["source"] != "ai":     # AI suggestions are checked like rules
+            hand.update(ov["faces"][res.face_slot[ov["faces"]] == ov["slot"]].tolist())
+    check_result = run_job_checks(out, mesh, res.face_slot, res.true_lab, open_frac, slots, pdata or {}, part_masks,
+                                  nozzle, np.array(sorted(hand), int))
+
+    base = max(res.area_by_slot, key=res.area_by_slot.get) if a.base is None else a.base
+
+    print("[3/5] Building PrusaSlicer config from your presets")
+    cfg = printer_config(inv, a.print_preset)
+    set_keys = set()
+    for kv in a.set or []:
+        k, v = kv.split("=", 1)
+        k, v = k.strip(), v.strip()
+        if k not in cfg:
+            raise SystemExit(f"--set {kv!r}: {k!r} is not a PrusaSlicer setting in this profile")
+        cfg[k] = v
+        set_keys.add(k)
+    bx, by = _bed_size(cfg)
+    if cfg.get("wipe_tower") == "1":
+        # Park the wipe tower in a free corner even when turned on via --set (default overlaps center -> CLI segfault).
+        if "wipe_tower_x" not in set_keys:
+            cfg["wipe_tower_x"] = "20"
+        if "wipe_tower_y" not in set_keys:
+            cfg["wipe_tower_y"] = "20"
+        sx, sy = info["size_mm"][0], info["size_mm"][1]
+        if bx / 2 - sx / 2 < 100 and by / 2 - sy / 2 < 100:
+            print("      note: model is large; check the wipe tower position in PrusaSlicer")
+    P.write_ini(cfg, out / "config.ini")
+    P.write_ini({**cfg, "binary_gcode": "0"}, out / "config_stats.ini")
+    center = (bx / 2, by / 2)
+    # One project file: geometry + per-triangle filament paint + printer/filament config.
+    project = write_painted_3mf(out / f"{name}.3mf", mesh.vertices, mesh.faces, res.face_slot,
+                                name=name, base_extruder=base, bed_center=center, config=cfg,
+                                face_codes=face_codes, place_rot_deg=getattr(a, 'place_rot', 0.0) or 0.0,
+                                layer_ranges=parse_layer_ranges(getattr(a, "layer_range", None)))
+
+    warnings = []
+    sx, sy, sz = info["size_mm"]
+    if getattr(a, "place_rot", 0.0):
+        _t = np.radians(a.place_rot)
+        _r = mesh.vertices[:, :2] @ np.array([[np.cos(_t), np.sin(_t)], [-np.sin(_t), np.cos(_t)]])
+        sx, sy = (float(x) for x in np.ptp(_r, axis=0))
+    if sx > bx or sy > by or sz > float(cfg["max_print_height"]):
+        warnings.append(f"Model {sx}x{sy}x{sz} mm exceeds the printer volume {bx}x{by}x{cfg['max_print_height']} mm")
+    if missing:
+        warnings.append("Some surface colors have no close filament: "
+                        + ", ".join(f"{m['hex']} ({100 * m['surface_share']:.0f}%)" for m in missing))
+    from scipy.sparse.csgraph import connected_components as _cc2
+    from scipy import sparse as _sp2
+    _adj = mesh.face_adjacency
+    _nb, _body = _cc2(_sp2.coo_matrix((np.ones(len(_adj)), (_adj[:, 0], _adj[:, 1])),
+                                      shape=(len(mesh.faces),) * 2), directed=False)
+    _ba = np.bincount(_body, weights=mesh.area_faces)
+    if (_ba < 1.0).sum() > 20:
+        warnings.append(f"Mesh has {(_ba < 1.0).sum():,} loose fragments under 1 mm² ({_ba[_ba < 1.0].sum():.1f} mm² total); "
+                        "they are too small to print and PrusaSlicer usually drops them")
+    if not mesh.is_watertight:
+        warnings.append("Mesh is not watertight; PrusaSlicer will try to repair it. Check the preview for gaps.")
+
+    stats = {}
+    if not a.no_slice:
+        print("[4/5] Slicing for review stats (nothing is sent to the printer)")
+        gcode = out / f"{name}_stats.gcode"
+        r = subprocess.run([str(PRUSASLICER), "--load", str(out / "config_stats.ini"), "--export-gcode",
+                            "--output", str(gcode), str(project)], capture_output=True, text=True)
+        if r.returncode == 0 and gcode.exists():
+            stats = slice_stats(gcode)
+            if not a.keep_gcode:
+                gcode.unlink()
+        else:
+            warnings.append("Stats slice failed: " + (r.stderr or r.stdout)[-400:])
+
+    print("[5/5] Rendering preview")
+    hex_by_slot = {s.slot: s.color for s in slots}
+    preview = render_preview(mesh, np.array([hex_by_slot[s] for s in res.face_slot]), out / "preview.png")
+
+    gps = stats.get("grams_per_slot") or []
+    report = {
+        "model": str(Path(a.model).resolve()), "height_mm": a.height, "mesh": info,
+        "printer": pr["preset"], "print_preset": a.print_preset or pr["print_preset"], "nozzle_mm": nozzle,
+        "slots_used": [{"slot": s.slot, "name": s.name, "color": s.color, "preset": s.preset,
+                        "surface_share": round(res.area_by_slot[s.slot] / total_area, 3),
+                        "grams": gps[s.slot - 1] if s.slot - 1 < len(gps) else None} for s in res.used],
+        "infill_slot": base, "mean_delta_e": round(res.mean_delta_e, 2),
+        "suggested_filaments": missing, "slice": stats, "warnings": warnings,
+        "files": {"project_3mf": str(project),
+                  "preview": str(preview) if preview else None, "config": str(out / "config.ini")},
+        "edits": {"file": str(Path(a.edits).resolve()) if a.edits else None, "log": edit_log},
+        "enclosed_patches": enclosed_log,
+        "parts": {"file": str(Path(a.parts).resolve()) if a.parts else None, "log": parts_log},
+        "checks": check_result,
+        "overrides": override_info,
+        "labeling": labeling_log,
+        "unprintable_specks_merged": {"pieces": n_specks, "mm2": round(speck_area, 2), "below_mm2": round(speck_mm2, 3)},
+        "rerun": rerun_command(a),
+        "project_sha256": hashlib.sha256(project.read_bytes()).hexdigest(),
+        "elapsed_s": round(time.time() - t0, 1),
+    }
+    (out / "report.json").write_text(json.dumps(report, indent=2))
+    (out / "REVIEW.md").write_text(review_md(name, report, pr.get("physical_printer", "")))
+
+    print(f"\nDone in {report['elapsed_s']} s -> {out}")
+    if stats:
+        print(f"  {stats.get('print_time')} | {stats.get('total_grams')} g | {stats.get('toolchanges')} tool changes")
+    for w in warnings:
+        print(f"  WARNING: {w}")
+    if a.open:
+        subprocess.run(["open", "-a", str(PRUSASLICER.parents[2]), str(project)])
+        print("  Opened in PrusaSlicer for review.")
+    return 0
+
+
+def run_job_checks(job: Path, mesh, labels, true_lab, openness, slots, pdata: dict, part_masks: dict,
+                   nozzle_mm: float = 0.4, hand_painted: np.ndarray | None = None) -> dict:
+    """Second pass: measure the result against the parts file's checks plus generic rules."""
+    resolve = lambda r: D.resolve_slot(r, slots)
+    parts = pdata.get("parts") or {}
+    part_slots = {n: resolve(p["to"]).slot for n, p in parts.items() if "to" in p}
+    audit = np.zeros(len(labels), bool)
+    for msk in part_masks.values():
+        audit |= msk
+    shape_checks = bool(audit.any())   # box-edge and jag checks only mean something where rules painted
+    if not audit.any():
+        audit[:] = True                # no parts or labeling regions: audit the whole surface for specks/slivers
+    names = {s.slot: s.name for s in slots}
+    # slivers narrower than the nozzle can't print; specks scale with the nozzle's footprint
+    vio = K.run_checks(mesh, labels, true_lab, openness, part_masks, pdata.get("checks") or [], audit,
+                       resolve, D.select, names, part_slots,
+                       min_island_mm2=max(0.04, 0.6 * nozzle_mm ** 2), sliver_mm=nozzle_mm,
+                       hand_painted=hand_painted, shape_checks=shape_checks)
+    keep_mask = np.ones(len(labels), bool)
+    if hand_painted is not None and len(hand_painted):
+        keep_mask[hand_painted] = False
+        print(f"[check] {len(hand_painted):,} hand-painted faces excluded (your edits are authoritative)")
+    checked_faces = int((audit & keep_mask).sum())
+    sheet = None
+    if vio:
+        state = {"mesh": mesh, "true_lab": true_lab, "openness": openness, "slots": slots, "face_slot": labels}
+        sheet = D.render_violations(state, labels, K.ordered(vio), job / "inspect" / "check_violations.png")
+    summary = K.summarize(vio, checked_faces=checked_faces)
+    print(f"[check] {summary}")
+    for v in K.ordered(vio)[:12]:
+        tag = "FAIL" if K.is_failure(v) else "warn"
+        print(f"        {tag} {v.kind:<13} {v.check[:44]:<44} at {[round(x, 1) for x in v.center_mm]}  {v.detail}")
+    if sheet:
+        print(f"        close-ups: {sheet}")
+    return {"summary": summary, "passed": not any(K.is_failure(v) for v in vio),
+            "checked_faces": checked_faces,
+            "excluded_hand_faces": int((~keep_mask).sum()),
+            "violations": [dict(v.to_dict(), severity="fail" if K.is_failure(v) else "warn") for v in K.ordered(vio)],
+            "sheet": str(sheet) if sheet else None}
+
+
+def cmd_check(a: argparse.Namespace) -> int:
+    job = Path(a.job)
+    state = D.load_state(job)
+    D.CONTEXT.update(true_lab=state["true_lab"], slots=state["slots"])
+    report = json.loads((job / "report.json").read_text())
+    pfile = a.parts or (report.get("parts") or {}).get("file")
+    pdata = yaml.safe_load(Path(pfile).read_text()) if pfile else {}
+    if not pfile:
+        print("no parts file for this job: running the generic checks only")
+    patches = None
+    if "segment" in pdata:
+        patches = G.segment(state["mesh"], state["true_lab"], state["openness"], G.SegmentSpec.from_dict(pdata["segment"]))
+    _, _, masks = G.apply_parts(state["mesh"], state["face_slot"], patches, pdata.get("parts") or {},
+                                lambda r: D.resolve_slot(r, state["slots"]), state["openness"], None, D.select)
+    hand = None
+    ofiles = (report.get("overrides") or {}).get("files") or []
+    sfiles = (report.get("overrides") or {}).get("stroke_files") or []
+    parts_h = [UP.load_overrides(Path(f), state["mesh"].vertices, state["mesh"].faces)["faces"]
+               for f in ofiles if Path(f).exists()]
+    rough_faces_list = []
+    for f in sfiles:
+        if Path(f).exists():
+            so = UP.load_overrides(Path(f), state["mesh"].vertices, state["mesh"].faces)
+            rough_faces_list.append(so["faces"])
+            if so["source"] == "ai":
+                continue
+            parts_h.append(so["faces"][state["face_slot"][so["faces"]] == so["slot"]])
+    # Reconstruct labeling:* audit masks so `check` runs the same shape checks as `prepare`.
+    rough_faces = np.concatenate(rough_faces_list) if rough_faces_list else None
+    label_specs = list(pdata.get("labeling") or [])
+    if rough_faces is not None and not label_specs:
+        label_specs = [{"name": "your strokes", "region": {}}]
+    for k, spec_d in enumerate(label_specs):
+        if rough_faces is None and not spec_d.get("seeds"):
+            continue
+        lname = spec_d.get("name", f"labeling {k + 1}")
+        if spec_d.get("region"):
+            masks[f"labeling:{lname}"] = D.select(state["mesh"], spec_d["region"], state["openness"])
+        elif rough_faces is not None:
+            rm = np.zeros(len(state["face_slot"]), bool)
+            rm[rough_faces] = True
+            masks[f"labeling:{lname}"] = G._dilate(state["mesh"], rm, 6)
+    if parts_h:
+        hand = np.concatenate(parts_h)
+    res = run_job_checks(job, state["mesh"], state["face_slot"], state["true_lab"], state["openness"],
+                         state["slots"], pdata, masks, float(report.get("nozzle_mm") or 0.4), hand)
+    return 0 if res["passed"] else 1
+
+
+def cmd_keep_paint(a: argparse.Namespace) -> int:
+    """Turn hand painting saved in a PrusaSlicer project into an overrides file for this job's mesh."""
+    job = Path(a.job)
+    state = D.load_state(job)
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    project = Path(a.project)
+    # keep a copy of the user's save: it is the source of truth for this paint
+    backup = ROOT / "manual" / f"{job.name}_{project.stem}_{time.strftime('%Y-%m-%d_%H%M%S')}.3mf"
+    backup.parent.mkdir(exist_ok=True)
+    backup.write_bytes(project.read_bytes())
+    print(f"backed up your project -> {backup}")
+    # paint the job already carried verbatim (earlier exact overrides) is not new
+    report = json.loads((job / "report.json").read_text())
+    job_codes: dict[int, str] = {}
+    for f in (report.get("overrides") or {}).get("files") or []:
+        if Path(f).exists():
+            ov = UP.load_overrides(Path(f), state["mesh"].vertices, state["mesh"].faces)
+            job_codes.update({int(i): str(c) for i, c in zip(ov["faces"], ov["codes"])})
+    info = UP.extract_overrides(project, state["mesh"].vertices, state["mesh"].faces, state["face_slot"],
+                                out, mmu_code, as_seeds=a.as_seeds, job_codes=job_codes)
+    kind = "rough strokes (the solver tidies them)" if a.as_seeds else "exact hand paint"
+    print(f"kept {info['faces']:,} new faces as {kind} ({info['split_faces']:,} with sub-triangle detail) -> {out}")
+    print("re-run prepare into a NEW job folder (e.g. -v2), keeping earlier override files and adding this one:")
+    print(f"  {report.get('rerun', 'prepare ...')} --overrides \"{out.resolve()}\" --out {job}-v2")
+    return 0
+
+
+def rerun_command(a: argparse.Namespace) -> str:
+    """The exact prepare command for this job, so detail edits can be re-applied."""
+    parts = [".venv/bin/python indx_pipeline.py prepare", f'"{Path(a.model).resolve()}"', f"--height {a.height:g}"]
+    for flag, val, default in [("--max-colors", a.max_colors, 8), ("--slots", a.slots, None),
+                               ("--max-edge", a.max_edge, 0.8), ("--smooth", a.smooth, 2),
+                               ("--min-island", a.min_island, 4.0), ("--regions", a.regions, 16),
+                               ("--base", a.base, None), ("--print-preset", a.print_preset, None),
+                               ("--enclosed", a.enclosed, 0.15), ("--name", a.name, None),
+                               ("--parts", a.parts and str(Path(a.parts).resolve()), None),
+                               ("--edits", a.edits and str(Path(a.edits).resolve()), None)]:
+        if val is not None and val != default:
+            parts.append(f'{flag} "{val}"' if isinstance(val, str) else f"{flag} {val:g}")
+    for f in a.overrides or []:
+        parts.append(f'--overrides "{Path(f).resolve()}"')
+    if a.z_up:
+        parts.append("--z-up")
+    if getattr(a, "place_rot", 0.0):
+        parts.append(f"--place-rot {a.place_rot:g}")
+    for r in getattr(a, "layer_range", None) or []:
+        parts.append(f"--layer-range {r}")
+    for kv in getattr(a, "set", None) or []:
+        parts.append(f'--set "{kv}"')
+    if a.printer:
+        parts.append(f"--printer {a.printer}")
+    elif a.inventory != str(ROOT / "config/filaments.yaml"):
+        parts.append(f'--inventory "{Path(a.inventory).resolve()}"')
+    return " ".join(parts)
+
+
+def cmd_inspect(a: argparse.Namespace) -> int:
+    job = Path(a.job)
+    state = D.load_state(job)
+    center = [float(v) for v in a.center.split(",")] if a.center else None
+    size = a.size or float(state["mesh"].bounds[1][2]) * 0.22
+    where = a.center.replace(",", "_") if a.center else "head"
+    cut = f"_cut{a.section.replace('>', 'gt').replace('<', 'lt')}" if a.section else ""
+    a.panels = a.panels or ("painted" if a.angles else "texture,painted")
+    if a.angles:
+        tag = a.label or f"orbit_{where}_{size:g}{cut}_{a.panels.split(',')[0]}"
+        out = D.render_angles(state, job / "inspect" / f"{tag}.png", center=center, size=size,
+                              panel=a.panels.split(",")[0], section=a.section)
+        print(out)
+        print("3x3 orbit around the center: rows = elevation +35/0/-35 deg, columns = azimuth -55/0/+55 deg")
+        return 0
+    tag = a.label or f"{a.view}_{where}_{size:g}{cut}"
+    out = D.render_closeup(state, job / "inspect" / f"{tag}.png", view=a.view, center=center, size=size,
+                           panels=tuple(a.panels.split(",")), section=a.section)
+    print(out)
+    print(f"each panel is {size:g} mm wide = 900 px ({900 / size:.1f} px per mm); grid labels are model mm")
+    return 0
+
+
+def cmd_segment(a: argparse.Namespace) -> int:
+    job = Path(a.job)
+    state = D.load_state(job)
+    spec = G.SegmentSpec(center=[float(v) for v in a.center.split(",")], radius=a.radius, k=a.k, a0=a.a0,
+                         min_area=a.min_area)
+    patches = G.segment(state["mesh"], state["true_lab"], state["openness"], spec)
+    tag = a.label or "segment"
+    names = {s.slot: s.name for s in state["slots"]}
+    rows = G.patch_table(state["mesh"], patches, state["true_lab"], state["openness"], state["face_slot"], names)
+    out_dir = job / "inspect"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / f"patches_{tag}.json").write_text(json.dumps({"segment": spec.to_dict(), "signature": G.signature(patches),
+                                                             "patches": rows}, indent=1))
+    size = a.size or spec.radius * 2
+    png = D.render_patches(state, patches, out_dir / f"patches_{tag}.png", center=spec.center, size=size,
+                           section=a.section, label_min_mm2=a.label_min)
+    print(png)
+    print(f"{len(rows)} patches ({sum(r['area_mm2'] >= a.label_min for r in rows)} labeled, >= {a.label_min} mm²)")
+    print("id   mm²    texture   now                         center (x,y,z)        normal             open")
+    for r in sorted(rows, key=lambda r: -r["area_mm2"]):
+        if r["area_mm2"] >= a.label_min:
+            print(f"{r['id']:>3} {r['area_mm2']:>6} {r['texture']:>9}  {r['now']:<27} {str(r['center_mm']):<21} {str(r['normal']):<18} {r['openness']}")
+    print("\nparts file header (keep it identical so patch ids stay stable):")
+    print("segment: " + json.dumps(spec.to_dict()))
+    print(f"signature: {G.signature(patches)}")
+    return 0
+
+
+def cmd_cut(a: argparse.Namespace) -> int:
+    """Split a painted job into parts that print with fewer, less visible supports (indx/cut.py)."""
+    from indx import cut as CT
+    job = Path(a.job)
+    out = Path(a.out) if a.out else job.parent / f"{job.name}-cut"
+    if out.resolve() == job.resolve():
+        raise SystemExit("--out must be a new folder; the job folder (and any paint you saved in it) is left alone")
+    for target in out.glob("*.3mf") if out.exists() else []:
+        prev = json.loads((out / "cut.json").read_text()) if (out / "cut.json").exists() else {}
+        known = {prev.get("project_sha256"), *prev.get("plate_sha256", {}).values()}
+        if hashlib.sha256(target.read_bytes()).hexdigest() not in known:
+            raise SystemExit(f"{target} was changed after this pipeline wrote it. Not touching {out}; use a new --out.")
+    w = CT.Weights(overhang_deg=a.overhang, seam=a.seam_weight, part=a.part_cost)
+    detach = [[float(v) for v in d.split(",")] for d in (a.detach or [])]
+    split = lambda s: [x.strip() for x in s.split(",") if x.strip()] if s else None
+    config = printer_config(load_inventory(ROOT / "config/printers" / f"{a.printer}.yaml")[0]) if a.printer else None
+    remap = {int(x.split("=")[0]): int(x.split("=")[1]) for x in split(a.remap)} if a.remap else None
+    r = CT.cut_job(job, out, project=Path(a.project) if a.project else None, detach=detach, find=split(a.find),
+                   config=config, remap=remap,
+                   avoid=split(a.avoid), max_parts=a.max_parts, w=w, pin_d=a.pin, pin_depth=a.pin_depth,
+                   pins=not a.no_pins, free_main=a.free_main, use=Path(a.use) if a.use else None)
+    rd = r.pop("_render")
+    fine, slot, fsecs, objects, offs = rd["fine"], rd["slot"], rd["fsecs"], rd["objects"], rd["offs"]
+    hex_of = _slot_hex(rd["config"])
+    if not a.no_render:
+        print("[5/6] Rendering seams and print layout")
+        # seams on the assembled model
+        col = np.array([hex_of(int(s)) for s in slot], dtype=object)
+        from scipy.spatial import cKDTree
+        pts = np.vstack([p for fs in fsecs for _, p in fs.rings]) if fsecs else np.zeros((0, 3))
+        if len(pts):
+            dense = []
+            for fs in fsecs:
+                for _, ring in fs.rings:
+                    nxt = np.roll(ring, -1, 0)
+                    for t in np.linspace(0, 1, 6, endpoint=False):
+                        dense.append(ring + (nxt - ring) * t)
+            near = cKDTree(np.vstack(dense)).query(fine.triangles_center, distance_upper_bound=0.6)[0] < 0.6
+            col[near] = "#FF00D0"
+            c0 = fsecs[0].center
+            az = float(np.degrees(np.arctan2(c0[0], -c0[1])))
+            focus = f"{c0[0]},{c0[1]},{c0[2]},0.3,{az:.0f}"
+        else:
+            focus = None
+        render_preview(fine, col, out / "seams.png", focus=focus)
+        # parts as laid out for printing, support-needing faces in red
+        Vs, Fs, cs, n0 = [], [], [], 0
+        for ob, o in zip(objects, offs):
+            Vs.append(ob["Vr"] + [o[0], o[1], 0])
+            Fs.append(ob["F"] + n0)
+            n0 += len(ob["Vr"])
+            m_ = trimesh.Trimesh(ob["Vr"], ob["F"], process=False)
+            ov = (m_.face_normals[:, 2] < -np.cos(np.radians(a.overhang))) & (m_.triangles_center[:, 2] > 0.4)
+            cs.append(np.where(ov, "#E0261B", np.array([hex_of(int(s)) for s in ob["slot"]], dtype=object)))
+        lay = trimesh.Trimesh(np.vstack(Vs), np.vstack(Fs), process=False)
+        big = 1 + int(np.argmax([np.ptp(ob["Vr"][:, 2]) for ob in objects[1:]])) if len(objects) > 1 else 0
+        bc = objects[big]["Vr"].mean(0) + [offs[big][0], offs[big][1], 0]
+        render_preview(lay, np.concatenate(cs), out / "parts.png", focus=f"{bc[0]},{bc[1]},{bc[2]},0.35,0")
+        ov0 = (fine.face_normals[:, 2] < -np.cos(np.radians(a.overhang))) & (fine.triangles_center[:, 2] > 0.4)
+        render_preview(fine, np.where(ov0, "#E0261B", np.array([hex_of(int(s)) for s in slot], dtype=object)),
+                       out / "before.png", focus=focus)
+    if not a.no_slice:
+        print("[6/6] Slicing before and after with automatic organic supports (stats only, nothing is sent)")
+        conf = dict(rd["config"])             # the config the parts were written with (--printer: current presets)
+        conf.update({"support_material": "1", "support_material_auto": "1", "support_material_style": "organic",
+                     "binary_gcode": "0"})
+        P.write_ini(conf, out / "config_supports.ini")
+        procs = {}
+        jobs_ = [("before", Path(r["project"])), ("after", Path(r["out_3mf"]))]
+        jobs_ += [(f"plate_{k}", Path(v)) for k, v in r.get("plates", {}).items()]
+        for tag, proj in jobs_:
+            g = out / f"_{tag}.gcode"
+            procs[tag] = (g, subprocess.Popen([str(PRUSASLICER), "--load", str(out / "config_supports.ini"),
+                                               "--export-gcode", "--output", str(g), str(proj)],
+                                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
+        for tag, (g, pr_) in procs.items():
+            log_ = pr_.communicate()[0]
+            if pr_.returncode == 0 and g.exists():
+                r.setdefault(tag, {})["slice"] = slice_stats(g)
+                g.unlink()
+            else:
+                r["warnings"].append(f"{tag} slice failed: {log_[-300:]}")
+    (out / "cut.json").write_text(json.dumps(r, indent=2))
+    (out / "CUT.md").write_text(cut_md(r))
+    print(f"\nDone in {r['elapsed_s']} s -> {out}")
+    for c in r["cuts"]:
+        print(f"  cut at {c['center']}: seam {c['seam_mm']} mm ({c['seam_visible_mm']} visible), "
+              f"section {c['cross_section_mm2']} mm², pin: {c['pin']}")
+    b, af = r["before"], r["after"]
+    print(f"  support scars {b['support_scars']} -> {af['support_scars']}, trapped supports {b['trapped_mm2']} -> "
+          f"{af['trapped_mm2']} mm², support {b['support_cm3']} -> {af['support_cm3']} cm³ (estimate)")
+    if "slice" in b and "slice" in af:
+        print(f"  sliced with supports: {b['slice'].get('print_time')} / {b['slice'].get('total_grams')} g -> "
+              f"{af['slice'].get('print_time')} / {af['slice'].get('total_grams')} g")
+    if "slice" in r.get("plate_main", {}) and "slice" in r.get("plate_parts", {}):
+        a_, b_ = r["plate_main"]["slice"], r["plate_parts"]["slice"]
+        print(f"  as two plates: main {a_.get('print_time')} / {a_.get('total_grams')} g / {a_.get('toolchanges')} changes"
+              f" + parts {b_.get('print_time')} / {b_.get('total_grams')} g / {b_.get('toolchanges')} changes")
+    for wn in r["warnings"]:
+        print(f"  WARNING: {wn}")
+    return 0
+
+
+def _slot_hex(conf: dict) -> callable:
+    """Filament colors from a config (extruder_colour per tool)."""
+    cols = [c.strip('"') for c in conf.get("extruder_colour", conf.get("filament_colour", "")).split(";")]
+    return lambda s: cols[s - 1] if 0 < s <= len(cols) and cols[s - 1].startswith("#") else "#808080"
+
+
+def cut_md(r: dict) -> str:
+    b, af = r["before"], r["after"]
+    sl = ""
+    fmt = lambda x: f"{x.get('print_time')}, {x.get('total_grams')} g, {x.get('toolchanges')} tool changes"
+    if "slice" in b and "slice" in af:
+        sl = f"| Sliced with organic supports, all parts on one plate | {fmt(b['slice'])} | {fmt(af['slice'])} |\n"
+    if "slice" in r.get("plate_main", {}) and "slice" in r.get("plate_parts", {}):
+        sl += (f"| ... as two plates: main | | {fmt(r['plate_main']['slice'])} |\n"
+               f"| ... as two plates: detached parts | | {fmt(r['plate_parts']['slice'])} |\n")
+    cuts = "\n".join(f"| {i + 1} | {c['center']} | {c['seam_mm']} | {c['seam_visible_mm']} | {c['cross_section_mm2']} | "
+                      f"{100 * c['along_color_edge']:.0f}% | {c['pin']} |" for i, c in enumerate(r["cuts"])) or "| - | no cuts | | | | | |"
+    parts = "\n".join(f"| {p['name']} | {' x '.join(map(str, p['size_mm']))} | {p['print_up']} | {p['cuts'] or '-'} | "
+                       f"{p['support_scars']} | {p['trapped_mm2']} | {p['support_cm3']} |" for p in r["parts"])
+    sug = "\n".join(f"| {s['gain']} | {s['piece_center']} | {s['piece_mm2']} | {s['seam_visible_mm']} | "
+                     f"{[c['center'] for c in s['cuts']]} |" for s in r.get("suggestions", [])[:8])
+    warn = "\n".join(f"- {x}" for x in r["warnings"]) or "- none"
+    return f"""# Cut plan: {Path(r['out_3mf']).name}
+
+Made from `{r['project']}`. Open `{Path(r['out_3mf']).name}` in PrusaSlicer: each part is its own object, already
+turned to its print orientation, with its paint. The same parts are also split into two plates
+(`*-plate1-main.3mf`, `*-plate2-parts.3mf`): a part printed beside the main body adds tool changes on every
+layer they share, so two plates are usually faster (compare below). Each detached part prints its inside in its
+own main filament. Pin holes are **negative volumes** (move, resize or delete them
+in the object list). They're sized for a {r['pin_diameter_mm']} mm pin; a piece of 1.75 mm filament fits.
+
+![seams](seams.png)
+Magenta = where the seams are on the assembled figure. The 4th panel is a close-up of the first cut.
+
+![parts](parts.png)
+Parts as laid out on the bed. Red = surfaces steeper than the overhang limit that need support.
+
+![before](before.png)
+The uncut model upright, for comparison.
+
+| | Before (one piece, upright) | After |
+|---|---|---|
+| Support scars (mm², weighted by visibility) | {b['support_scars']} | {af['support_scars']} |
+| Trapped supports (mm², boxed in by the model) | {b['trapped_mm2']} | {af['trapped_mm2']} |
+| Support volume (cm³, estimate) | {b['support_cm3']} | {af['support_cm3']} |
+{sl}
+## Cuts
+| # | Center (mm) | Seam (mm) | Visible seam (mm) | Cross-section (mm²) | Along a color edge | Pin |
+|---|---|---|---|---|---|---|
+{cuts}
+
+## Parts
+| Part | Size (mm) | Print "up" (model axes) | Cuts | Support scars | Trapped | Support cm³ |
+|---|---|---|---|---|---|---|
+{parts}
+
+## Other pieces that could come off (best first)
+| Gain | Piece center | Piece mm² | Visible seam mm | Cut(s) at |
+|---|---|---|---|---|
+{sug}
+
+## Warnings
+{warn}
+
+## Before you print (human checklist)
+- [ ] Seams in acceptable places (seams.png, then orbit in PrusaSlicer)
+- [ ] Each part's orientation and supports look right; add paint-on supports or enforcers where needed
+- [ ] Pin holes line up on both sides of each cut (same position in model space)
+- [ ] Slice, inspect, then print yourself. Glue with CA or plastic cement; sand the seam lightly
+"""
+
+
+def cmd_propose(a: argparse.Namespace) -> int:
+    """Ask the segmentation model on gojo to find named features; write them as reviewable strokes."""
+    from indx import propose as PR
+    job = Path(a.job)
+    finds = {}
+    for item in a.find.split(","):
+        prompt, _, slot = item.partition("=")
+        if not slot:
+            raise SystemExit(f"--find needs prompt=slot pairs, e.g. 'eyebrows=yellow'; got {item!r}")
+        finds[prompt.strip()] = slot.strip()
+    center = [float(v) for v in a.center.split(",")] if a.center else None
+    r = PR.propose(job, finds, center=center, size=a.size, min_views=a.min_views, min_share=a.min_share,
+                   box_threshold=a.box_threshold, text_threshold=a.text_threshold,
+                   out=Path(a.out) if a.out else None, device=a.device, max_cover=a.max_cover)
+    for p, v in r["summary"].items():
+        print(f"  {p:<16} -> T{v['slot']}: {v['mm2']} mm² found ({v['changes_mm2']} mm² would change), "
+              f"detected in {v['views_with_detection']} views, {v['views_dropped_as_whole_figure']} dropped as whole-figure")
+    print(f"review: {r['review']}  (masks per view: {r['sheets']})")
+    print(f"if it looks right: prepare ... --overrides {r['overrides']} --out NEW_JOB")
+    return 0
+
+
+def review_md(name: str, r: dict, physical: str) -> str:
+    rows = "\n".join(f"| T{s['slot']} | {s['name']} | `{s['color']}` | {100 * s['surface_share']:.1f}% | "
+                     f"{s['grams'] if s['grams'] is not None else '?'} |" for s in r["slots_used"])
+    sl = r["slice"]
+    warn = "\n".join(f"- {w}" for w in r["warnings"]) or "- none"
+    ck = r.get("checks")
+    if ck:
+        lines = "\n".join(f"- {'**FAIL**' if v.get('severity') == 'fail' else 'warn'} {v['kind']} ({v['check']}) at {v['center_mm']}: {v['detail']}" for v in ck["violations"][:15])
+        checks_md = f"\n## Automatic checks: {ck['summary']}\n" + (lines + "\n" if lines else "") + \
+                    (f"\n![violations](inspect/check_violations.png)\n" if ck.get("sheet") else "")
+    else:
+        checks_md = ""
+    return f"""# Review: {name}
+
+![preview](preview.png)
+
+**Printer:** {r.get('printer', '?')} · **Print profile:** {r.get('print_preset', '?')} · **Nozzle:** {r.get('nozzle_mm', '?')} mm
+
+**Size:** {' x '.join(map(str, r['mesh']['size_mm']))} mm · **Faces:** {r['mesh']['faces']:,} ·
+**Est. time:** {sl.get('print_time', '?')} · **Filament:** {sl.get('total_grams', '?')} g ·
+**Tool changes:** {sl.get('toolchanges', '?')} · **Mean color error (dE):** {r['mean_delta_e']}
+
+| Tool | Filament | Color | Surface | Grams |
+|---|---|---|---|---|
+{rows}
+
+Infill and interior use **T{r['infill_slot']}**.
+
+## Warnings
+{warn}
+{checks_md}
+## Before you print (human checklist)
+- [ ] Open `{Path(r['files']['project_3mf']).name}` in PrusaSlicer and check the paint in the 3D view
+- [ ] Filaments loaded on the printer match the table above
+- [ ] Orientation and supports look right (supports are off unless you turn them on)
+- [ ] Slice, inspect the preview, then send to **{physical or 'your printer'}** yourself
+"""
+
+
+def _find_job_3mf(src: Path) -> Path:
+    """Resolve a job directory (or .3mf path) to its project .3mf file."""
+    if not src.is_dir():
+        return src
+    rpt = src / "report.json"
+    if rpt.exists():
+        try:
+            p = (json.loads(rpt.read_text()).get("files") or {}).get("project_3mf")
+            if p and Path(p).exists():
+                return Path(p)
+        except Exception:
+            pass
+    named = src / f"{src.name}.3mf"
+    if named.exists():
+        return named
+    found = sorted(src.glob("*.3mf"))
+    return found[0] if found else named
+
+
+def cmd_settings(a: argparse.Namespace) -> int:
+    """Copy a job's project (or a saved .3mf) with different print settings. Paint, geometry and placement
+    are copied byte for byte, so hand paint is kept; only the embedded config and height ranges change."""
+    import zipfile
+    src = _find_job_3mf(Path(a.source))
+    if not src.exists():
+        raise SystemExit(f"no project at {src}")
+    out = Path(a.out)
+    if out.exists():
+        raise SystemExit(f"{out} exists; pick a new folder")
+    with zipfile.ZipFile(src) as z:
+        entries = {n: z.read(n) for n in z.namelist()}
+    cfg = {}
+    for line in entries.get("Metadata/Slic3r_PE.config", b"").decode().splitlines():
+        if line.startswith("; ") and " = " in line:
+            k, v = line[2:].split(" = ", 1)
+            cfg[k.strip()] = v
+    if not cfg:
+        raise SystemExit(f"{src} has no embedded PrusaSlicer config")
+    changed = {}
+    for kv in a.set or []:
+        k, v = (x.strip() for x in kv.split("=", 1))
+        if k not in cfg:
+            raise SystemExit(f"--set {kv!r}: {k!r} is not a setting in this project")
+        changed[k] = (cfg[k], v)
+        cfg[k] = v
+    ranges = parse_layer_ranges(a.layer_range)
+    rkey = "Metadata/Prusa_Slicer_layer_config_ranges.xml"
+    if ranges and rkey in entries:
+        # the project already has height ranges (maybe the user's own, with other settings in them):
+        # a range with the same bounds (±0.5 mm) only gets its layer height changed; others are added
+        import xml.etree.ElementTree as ET
+        root = ET.fromstring(entries[rkey])
+        obj = root.find("object")
+        if obj is None:
+            obj = ET.SubElement(root, "object", id="1")
+        for lo, hi, h in ranges:
+            hit = next((r for r in obj.findall("range") if abs(float(r.get("min_z")) - lo) <= 0.5
+                        and abs(float(r.get("max_z")) - hi) <= 0.5), None)
+            if hit is None:
+                hit = ET.SubElement(obj, "range", min_z=f"{lo:g}", max_z=f"{hi:g}")
+                ET.SubElement(hit, "option", opt_key="extruder").text = "0"
+            opt = next((o for o in hit.findall("option") if o.get("opt_key") == "layer_height"), None)
+            if opt is None:
+                opt = ET.SubElement(hit, "option", opt_key="layer_height")
+            opt.text = f"{h:g}"
+        entries[rkey] = b'<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root)
+    elif ranges:
+        from indx.threemf import layer_ranges_xml
+        entries[rkey] = layer_ranges_xml(ranges).encode()
+    if a.keep_above:
+        from indx.trim import keep_above
+        entries = keep_above(entries, a.keep_above)
+    entries["Metadata/Slic3r_PE.config"] = P.config_text(cfg).encode()
+    # PrusaSlicer 3.0 reads a 2.x project's config only when Application names a PrusaSlicer version exactly
+    m = entries["3D/3dmodel.model"]
+    entries["3D/3dmodel.model"] = re.sub(rb'(<metadata name="Application">)[^<]*(</metadata>)',
+                                         rb"\1PrusaSlicer-2.9.7\2", m[:4000], count=1) + m[4000:]
+    out.mkdir(parents=True)
+    project = out / f"{out.name}.3mf"
+    with zipfile.ZipFile(project, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, b in entries.items():
+            z.writestr(n, b)
+    P.write_ini(cfg, out / "config.ini")
+    P.write_ini({**cfg, "binary_gcode": "0"}, out / "config_stats.ini")
+    stats = {}
+    if not a.no_slice:
+        print("Slicing for stats (nothing is sent to the printer)")
+        gcode = out / f"{out.name}_stats.gcode"
+        r = subprocess.run([str(PRUSASLICER), "--load", str(out / "config_stats.ini"), "--export-gcode",
+                            "--output", str(gcode), str(project)], capture_output=True, text=True)
+        if r.returncode or not gcode.exists():
+            raise SystemExit("slice failed: " + (r.stderr or r.stdout)[-600:])
+        stats = slice_stats(gcode)
+        gcode.unlink()
+    sha = hashlib.sha256(project.read_bytes()).hexdigest()
+    report = {"source": str(src.resolve()), "set": {k: {"was": o, "now": n} for k, (o, n) in changed.items()},
+              "layer_ranges": ranges, "keep_above_mm": a.keep_above, "slice": stats, "files": {"project_3mf": str(project)},
+              "project_sha256": sha, "sha256": sha}
+    (out / "report.json").write_text(json.dumps(report, indent=2))
+    for k, (o, n) in changed.items():
+        print(f"  {k}: {o} -> {n}")
+    for lo, hi, h in ranges:
+        print(f"  layers {h:g} mm from z {lo:g} to {hi:g}")
+    print(f"  time {stats.get('print_time')}, {stats.get('total_grams')} g, {stats.get('toolchanges')} tool changes")
+    print(f"  {project}")
+    return 0
+
+
+def _parse_spheres(specs: list[str] | None) -> list[tuple[float, float, float, float]]:
+    out = []
+    for sp in specs or []:
+        vals = [float(x) for x in sp.split(",")]
+        if len(vals) != 4:
+            raise SystemExit(f"bad --protect {sp!r} (want x,y,z,radius)")
+        out.append((vals[0], vals[1], vals[2], vals[3]))
+    return out
+
+
+def cmd_sculpt_panels(a: argparse.Namespace) -> int:
+    """Segment a sculpted mesh (3MF, job folder, or mesh file) into groove-bounded panel IDs (.npy)."""
+    from indx import sculpt as SC
+    from indx.threemf import read_project
+    src = _find_job_3mf(Path(a.source))
+    if src.suffix.lower() == ".3mf":
+        pr = read_project(src)
+        mesh = trimesh.Trimesh(pr["vertices"], pr["faces"], process=False)
+    else:
+        loaded = trimesh.load(str(src), force="mesh")
+        mesh = loaded if isinstance(loaded, trimesh.Trimesh) else loaded.dump(concatenate=True)
+    face_mask = None
+    if a.shell is not None:
+        sh = SC.shell_labels(mesh)
+        face_mask = sh == a.shell
+        if not face_mask.any():
+            raise SystemExit(f"shell {a.shell} not found (available: 0..{int(sh.max())})")
+    reg = SC.sculpt_regions(mesh, groove_deg=a.groove_deg, crease_deg=a.crease_deg,
+                            dilate=a.dilate, face_mask=face_mask)
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    np.save(out, reg)
+    ok = reg >= 0
+    n_panels = int(len(np.unique(reg[ok]))) if ok.any() else 0
+    groove_pct = 100.0 * float((reg == -2).sum()) / max(int((reg != -1).sum()), 1)
+    print(f"wrote {out}: {n_panels:,} panels, {groove_pct:.1f}% groove faces ({len(reg):,} total faces)")
+    return 0
+
+
+def cmd_clean_paint(a: argparse.Namespace) -> int:
+    """Clean sub-triangle paint on a saved 3MF (optional groove-region fill + sub-triangle despeckle),
+    patching only changed triangles so printer config and untouched hand paint stay byte-for-byte intact."""
+    from indx import sculpt as SC
+    from indx.threemf import read_project
+    src = _find_job_3mf(Path(a.source))
+    out = Path(a.out)
+    if out.resolve() == src.resolve():
+        raise SystemExit("--out must be a new .3mf path (never overwrite your saved project)")
+    pr = read_project(src)
+    mesh = trimesh.Trimesh(pr["vertices"], pr["faces"], process=False)
+    orig = pr["codes"]
+    codes = orig.copy()
+    base = pr["base"]
+    face_mask = None
+    if a.shell is not None:
+        sh = SC.shell_labels(mesh)
+        face_mask = sh == a.shell
+        if not face_mask.any():
+            raise SystemExit(f"shell {a.shell} not found (available: 0..{int(sh.max())})")
+    prot = _parse_spheres(a.protect)
+    keep_slots = tuple(int(x) for x in a.keep_slots.split(",") if x.strip()) if a.keep_slots else ()
+    if a.regions:
+        reg = np.load(a.regions)
+        if len(reg) != len(mesh.faces):
+            raise SystemExit(f"regions {a.regions} has {len(reg)} faces, project has {len(mesh.faces)}")
+        codes, finfo = SC.fill_sculpt_regions(
+            mesh, codes, base, reg, min_share=a.fill_share, max_minor_mm2=a.fill_minor,
+            keep_slots=keep_slots, protect_spheres=prot,
+            symmetry_x=None if a.no_symmetry else a.mirror_x,
+        )
+        print(f"region fill: {finfo['filled_regions']} regions filled "
+              f"({finfo.get('skipped_symmetric', 0)} symmetric skipped), "
+              f"{finfo['changed_mm2']} mm² on {finfo['changed_faces']:,} triangles")
+    if a.despeck > 0 or a.min_width > 0:
+        codes, dinfo = SC.despeckle_subpaint(
+            mesh, codes, base, min_mm2=a.despeck, min_width_mm=a.min_width,
+            face_mask=face_mask, protect_spheres=prot,
+        )
+        print(f"despeckle: {dinfo['rounds']} round(s), {dinfo['changed_mm2']} mm² on {dinfo['changed_faces']:,} triangles")
+    n_patched = SC.patch_3mf_paint(src, out, codes, orig_codes=orig)
+    print(f"wrote {out} ({n_patched:,} triangles updated)")
+    return 0
+
+
+def cmd_mirror_paint(a: argparse.Namespace) -> int:
+    """Mirror sub-triangle brush paint from one side of a symmetric 3MF onto the other side."""
+    from indx import sculpt as SC
+    from indx.threemf import read_project
+    src = _find_job_3mf(Path(a.source))
+    out = Path(a.out)
+    if out.resolve() == src.resolve():
+        raise SystemExit("--out must be a new .3mf path (never overwrite your saved project)")
+    pr = read_project(src)
+    mesh = trimesh.Trimesh(pr["vertices"], pr["faces"], process=False)
+    orig = pr["codes"]
+    skip = {int(x) for x in a.skip_shells.split(",") if x.strip()} if a.skip_shells else set()
+    codes, info = SC.mirror_subpaint(mesh, orig, pr["base"], source_side=a.source_side,
+                                     mirror_x=a.mirror_x, skip_shells=skip)
+    n_patched = SC.patch_3mf_paint(src, out, codes, orig_codes=orig)
+    print(f"mirrored from {a.source_side} across x={a.mirror_x:g}: {n_patched:,} triangles updated "
+          f"(gap median {info['mirror_gap_median_mm']} mm, p99 {info['mirror_gap_p99_mm']} mm) -> {out}")
+    return 0
+
+
+def cmd_add_supports(a: argparse.Namespace) -> int:
+    """Add modeled breakaway support struts directly into a 3MF as editable ModelPart sub-volumes."""
+    from indx import supports as SUP
+    src = _find_job_3mf(Path(a.source))
+    if not src.exists():
+        raise SystemExit(f"no project at {src}")
+    out_arg = Path(a.out)
+    if out_arg.suffix.lower() == ".3mf":
+        out_3mf = out_arg
+        out_dir = out_arg.parent
+        tag = out_arg.stem
+    else:
+        out_dir = out_arg
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_3mf = out_dir / f"{src.stem}-supports.3mf"
+        tag = out_3mf.stem
+    if out_3mf.resolve() == src.resolve():
+        raise SystemExit("--out must be a new .3mf path (never overwrite your saved project)")
+
+    at_pts = []
+    for sp in a.at or []:
+        vals = [float(x) for x in sp.split(",")]
+        if len(vals) != 3:
+            raise SystemExit(f"bad --at {sp!r} (want X,Y,Z)")
+        at_pts.append(vals)
+    explicit = []
+    for sp in a.strut or []:
+        if ":" not in sp:
+            raise SystemExit(f"bad --strut {sp!r} (want X1,Y1,Z1:X2,Y2,Z2)")
+        p0_s, p1_s = sp.split(":", 1)
+        p0, p1 = [float(x) for x in p0_s.split(",")], [float(x) for x in p1_s.split(",")]
+        if len(p0) != 3 or len(p1) != 3:
+            raise SystemExit(f"bad --strut {sp!r} (want X1,Y1,Z1:X2,Y2,Z2)")
+        explicit.append((p0, p1))
+
+    is_fdm = a.style == "fdm"
+    allow_m2m = bool(a.allow_on_model) and not bool(a.bed_only)
+    if not is_fdm and not a.bed_only:
+        allow_m2m = True
+    spec = SUP.SupportSpec(
+        style=a.style,
+        contact=a.contact,
+        z_gap=a.z_gap,
+        pad_diameter=a.pad,
+        wall_thickness=a.wall,
+        rib_span=a.span,
+        foot_diameter=a.foot if a.foot is not None else (10.0 if is_fdm else 7.0),
+        use_fins=not a.no_fins,
+        use_braces=not a.no_braces,
+        tip_diameter=a.tip,
+        tip_embed=a.embed,
+        shaft_diameter=a.shaft,
+        islands_only=a.islands_only,
+        island_min_prominence=a.min_prominence,
+        max_angle_deg=a.max_angle if a.max_angle is not None else (25.0 if is_fdm else 42.0),
+        overhang_deg=a.overhang,
+        spacing_mm=a.spacing,
+        min_island_mm2=a.min_island,
+        min_height_mm=a.min_height if a.min_height is not None else (12.0 if a.islands_only else 8.0),
+        allow_on_model=allow_m2m,
+        max_struts=a.max_struts,
+    )
+    res = SUP.add_supports_to_3mf(
+        src, out_3mf, spec=spec, at_points=at_pts, explicit_struts=explicit, auto=a.auto, slot=a.slot,
+    )
+    bed_mesh = res.pop("bed_mesh")
+    strut_meshes = res.pop("strut_meshes_bed")
+    if res["count"] == 0:
+        print("No overhangs needed modeled supports under the current thresholds.")
+        return 0
+
+    preview = None
+    if not a.no_render and strut_meshes:
+        ov = (bed_mesh.face_normals[:, 2] < -np.cos(np.radians(a.overhang))) & (bed_mesh.triangles_center[:, 2] > 0.5)
+        model_cols = np.where(ov, "#D96B52", "#B8B8B8")
+        Vs = [bed_mesh.vertices] + [m.vertices for m in strut_meshes]
+        Fs = [bed_mesh.faces]
+        off = len(bed_mesh.vertices)
+        for m in strut_meshes:
+            Fs.append(m.faces + off)
+            off += len(m.vertices)
+        # Color fins emerald, pillars bright teal-green, trusses cyan-blue so each FDM part reads clearly
+        n_fin = res.get("fin_count", 0)
+        n_pil = res.get("pillar_count", 0)
+        col_chunks = [model_cols]
+        for idx_m, m in enumerate(strut_meshes):
+            if idx_m < n_fin:
+                c_hex = "#16B877"
+            elif idx_m < n_fin + n_pil:
+                c_hex = "#22D39A"
+            else:
+                c_hex = "#28A9E0"
+            col_chunks.append(np.full(len(m.faces), c_hex, dtype=object))
+        combo = trimesh.Trimesh(np.vstack(Vs), np.vstack(Fs), process=False)
+        first_item = (res.get("fins") or res.get("struts"))[0]
+        t0 = first_item["tip_mm"]
+        az = float(np.degrees(np.arctan2(t0[0], -t0[1]))) if (t0[0] or t0[1]) else 0.0
+        focus = f"{t0[0]},{t0[1]},{t0[2]},0.35,{az:.0f}"
+        preview = render_preview(combo, np.concatenate(col_chunks), out_dir / f"{tag}_supports.png", focus=focus)
+        res["preview"] = str(preview) if preview else None
+
+    (out_dir / f"{tag}_supports.json").write_text(json.dumps(res, indent=2))
+    by_kind: dict[str, int] = {}
+    for fn in res.get("fins", []):
+        by_kind["fdm-fin"] = by_kind.get("fdm-fin", 0) + 1
+    for st in res.get("struts", []):
+        by_kind[st["kind"]] = by_kind.get(st["kind"], 0) + 1
+    for _ in res.get("trusses", []):
+        by_kind["fdm-truss"] = by_kind.get("fdm-truss", 0) + 1
+    kind_str = ", ".join(f"{n} {k}" for k, n in sorted(by_kind.items()))
+    gap_note = f", contact={res['contact']}" + (f" (z-gap {res['z_gap_mm']} mm)" if res["style"] == "fdm" else "")
+    ext_label = "matched to paint" if res.get("match_color") else f"T{res['extruder']}"
+    print(f"added {res['count']} modeled support volume(s) [{res['style']}{gap_note}] "
+          f"({kind_str}, {ext_label}) -> {out_3mf}")
+    if "overhang_coverage_pct" in res:
+        print(f"overhang coverage: {res['overhang_coverage_pct']}%")
+        for ui in res.get("uncovered_islands", []):
+            print(f"  warn: uncovered overhang island ({ui['area_mm2']} mm², {ui['covered_pct']}% covered) "
+                  f"at {ui['center_mm']} z={ui['z_range_mm']}")
+    for fn in res.get("fins", []):
+        print(f"  fin #{fn['index']:>2} T{fn.get('extruder', '?')} arc={fn['arc_length_mm']} mm  z={fn['length_mm']} mm  mid={fn['tip_mm']}")
+    for st in res.get("struts", []):
+        print(f"  #{st['index']:>2} T{st.get('extruder', '?')} {st['kind']:<15} tip={st['tip_mm']} -> base={st['base_mm']} "
+              f"({st['length_mm']} mm, lean {st['max_lean_deg']}°)")
+    for tr in res.get("trusses", []):
+        print(f"  truss #{tr['index']:>2} T{tr.get('extruder', '?')} pillars {tr['pillars'][0]}-{tr['pillars'][1]} "
+              f"(dist {tr['distance_mm']} mm, {tr['n_diagonals']} diag, bed_tie={tr['has_bed_tie']})")
+    if preview:
+        print(f"preview: {preview}")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("prepare", help="map a textured model onto the filaments loaded in a printer")
+    p.add_argument("model")
+    p.add_argument("--height", type=float, required=True, help="final height in mm")
+    p.add_argument("--max-colors", type=int, default=8)
+    p.add_argument("--slots", help="only use these slots, e.g. 1,3,5")
+    p.add_argument("--max-edge", type=float, default=0.8, help="subdivide until 90%% of edges are below this (mm)")
+    p.add_argument("--smooth", type=int, default=2, help="majority-smoothing passes")
+    p.add_argument("--min-island", type=float, default=4.0, help="merge color patches smaller than this (mm^2)")
+    p.add_argument("--regions", type=int, default=16, help="color regions to map as units (0 = per triangle)")
+    p.add_argument("--base", type=int, help="slot for infill/interior (default: most-used color)")
+    p.add_argument("--print-preset", help="override the print profile")
+    p.add_argument("--place-rot", type=float, default=0.0,
+                   help="turn the object about Z on the bed (degrees; paint coordinates unchanged)")
+    p.add_argument("--set", action="append", metavar="KEY=VALUE",
+                   help="PrusaSlicer setting for this job only, on top of the printer profile "
+                        "(e.g. idle_temperature=170); repeatable")
+    p.add_argument("--layer-range", action="append",
+                   help="ZMIN:ZMAX=HEIGHT, e.g. 93:120=0.08 for finer layers on a head (repeatable; mm on the bed)")
+    p.add_argument("--z-up", action="store_true", help="input is already Z-up (STL/OBJ from CAD)")
+    p.add_argument("--printer", help="printer inventory in config/printers/ (indx, xl-025); overrides --inventory")
+    p.add_argument("--inventory", default=str(ROOT / "config/filaments.yaml"))
+    p.add_argument("--name")
+    p.add_argument("--out")
+    p.add_argument("--no-slice", action="store_true")
+    p.add_argument("--keep-gcode", action="store_true")
+    p.add_argument("--open", action="store_true", help="open the project in PrusaSlicer when done")
+    p.add_argument("--edits", help="YAML of targeted paint edits (see indx/details.py)")
+    p.add_argument("--parts", help="YAML naming segmentation patches and their filaments (see indx/segment.py)")
+    p.add_argument("--overrides", action="append",
+                   help="hand paint from PrusaSlicer (made by `keep-paint`); repeatable. Exact paint is applied last; "
+                        "--as-seeds strokes seed the labeling solver")
+    p.add_argument("--enclosed", type=float, default=0.15,
+                   help="openness below which a patch counts as an enclosed cavity and gets one filament (0 = off)")
+
+    q = sub.add_parser("inspect", help="close-up renders: texture / painted / x-ray, with a mm grid")
+    q.add_argument("job", help="job folder from prepare")
+    q.add_argument("--view", default="front", choices=list(D.VIEWS))
+    q.add_argument("--panels", help="any of texture,painted,xray (xray = enclosure map). "
+                   "Default: texture,painted for close-ups, painted for --angles")
+    q.add_argument("--section", help="cut the model and keep one side, e.g. 'y>-9' (look inside a mouth from the front)")
+    q.add_argument("--angles", action="store_true", help="3x3 orbit sheet around the center (first panel type only)")
+    q.add_argument("--center", help="x,y,z in model mm (default: head of a figurine)")
+    q.add_argument("--size", type=float, help="width of the close-up in mm (default: 22%% of height)")
+    q.add_argument("--label", help="output file name (without .png)")
+    g = sub.add_parser("segment", help="split a region into patches along texture/shape edges and number them")
+    g.add_argument("job")
+    g.add_argument("--center", required=True, help="x,y,z of the region (use --center=... if x is negative)")
+    g.add_argument("--radius", type=float, required=True, help="region radius in mm")
+    g.add_argument("--k", type=float, default=1.5, help="higher = fewer, bigger patches")
+    g.add_argument("--a0", type=float, default=0.5, help="area floor (mm²) in the merge rule")
+    g.add_argument("--min-area", type=float, default=0.15, help="merge patches smaller than this (mm²)")
+    g.add_argument("--label-min", type=float, default=0.3, help="only number patches at least this big (mm²)")
+    g.add_argument("--size", type=float, help="render width in mm (default 2 x radius)")
+    g.add_argument("--section", help="cut the model for the render, e.g. 'y>-9'")
+    g.add_argument("--label")
+    pp = sub.add_parser("propose", help="find named features with the AI model on gojo; write reviewable strokes")
+    pp.add_argument("job")
+    pp.add_argument("--find", required=True, help="prompt=slot pairs, e.g. 'eyebrows=yellow,sideburns=yellow'")
+    pp.add_argument("--center", help="x,y,z of the area to render (default: head of a figurine)")
+    pp.add_argument("--size", type=float, help="render width in mm (default 22%% of height)")
+    pp.add_argument("--min-views", type=int, default=2, help="a face must be found in at least this many views")
+    pp.add_argument("--min-share", type=float, default=0.5, help="...and in this share of the views that see it")
+    pp.add_argument("--box-threshold", type=float, default=0.3)
+    pp.add_argument("--text-threshold", type=float, default=0.25)
+    pp.add_argument("--device", help="force a device on gojo: xpu, xpu:N or cpu")
+    pp.add_argument("--max-cover", type=float, default=0.2,
+                    help="drop a view's mask covering more than this share of the figure (a non-detection)")
+    pp.add_argument("--out", help="overrides file (default overrides/JOB-ai.npz)")
+    ct = sub.add_parser("cut", help="split a job into parts that print better, with seams where they show least")
+    ct.add_argument("job")
+    ct.add_argument("--project", help="a saved project to cut instead of the job's 3MF (keeps your hand paint)")
+    ct.add_argument("--detach", action="append", help="x,y,z of a piece to take off (repeatable; use --detach=...)")
+    ct.add_argument("--find", help="AI on gojo: pieces to take off, e.g. 'arm' (each found region becomes a target)")
+    ct.add_argument("--avoid", help="AI on gojo: regions seams must not cross, e.g. 'face,hand'")
+    ct.add_argument("--max-parts", type=int, default=5)
+    ct.add_argument("--seam-weight", type=float, default=5.0, help="cost per mm of fully visible seam")
+    ct.add_argument("--part-cost", type=float, default=150.0, help="cost of each extra part")
+    ct.add_argument("--overhang", type=float, default=45.0, help="support needed below this slope (deg from horizontal)")
+    ct.add_argument("--pin", type=float, default=2.0, help="pin hole diameter in mm (2.0 fits 1.75 filament)")
+    ct.add_argument("--pin-depth", type=float, default=6.0, help="max hole depth per side in mm")
+    ct.add_argument("--no-pins", action="store_true")
+    ct.add_argument("--free-main", action="store_true", help="let the main part rotate too (default: stays upright)")
+    ct.add_argument("--use", help="cut.json from an earlier run (or hand-edited): make exactly these cuts")
+    ct.add_argument("--printer", help="write the parts with this printer's current presets and slots "
+                    "(config/printers/NAME.yaml) instead of the settings embedded in the job")
+    ct.add_argument("--remap", help="move paint to other slots, e.g. '1=3,2=4,3=1,4=2' (old=new), when spools "
+                    "were swapped since the job was painted")
+    ct.add_argument("--out", help="output folder (default JOB-cut)")
+    ct.add_argument("--no-render", action="store_true")
+    ct.add_argument("--no-slice", action="store_true")
+    k = sub.add_parser("check", help="second pass: verify a job against its parts-file checks and generic rules")
+    k.add_argument("job")
+    k.add_argument("--parts", help="parts file (default: the one the job was prepared with)")
+    kp = sub.add_parser("keep-paint", help="keep hand painting from a saved PrusaSlicer project as overrides")
+    kp.add_argument("job", help="the job the project was made from")
+    kp.add_argument("project", help="the saved .3mf with your painting")
+    kp.add_argument("--out", required=True, help="overrides file to write, e.g. overrides/roar-200mm.npz")
+    kp.add_argument("--as-seeds", action="store_true",
+                    help="rough strokes: use them as labeling seeds (rims tidied by the solver) instead of exact paint")
+    st = sub.add_parser("settings", help="copy a job (or saved .3mf) with other print settings; paint unchanged")
+    st.add_argument("source", help="job folder or saved .3mf")
+    st.add_argument("--out", required=True, help="new job folder")
+    st.add_argument("--set", action="append", metavar="KEY=VALUE", help="PrusaSlicer setting; repeatable")
+    st.add_argument("--layer-range", action="append", help="ZMIN:ZMAX=HEIGHT (repeatable)")
+    st.add_argument("--keep-above", type=float, help="print only above this height (mm on the bed): a test of the top")
+    st.add_argument("--no-slice", action="store_true")
+
+    sp = sub.add_parser("sculpt-panels", help="segment a sculpted mesh into groove-bounded panels (.npy)")
+    sp.add_argument("source", help="job folder, .3mf, or mesh file")
+    sp.add_argument("--out", required=True, help="output .npy path")
+    sp.add_argument("--groove-deg", type=float, default=12.0, help="concave dihedral sum threshold (deg)")
+    sp.add_argument("--crease-deg", type=float, default=30.0, help="sharp convex crease threshold (deg)")
+    sp.add_argument("--dilate", type=int, default=7, help="rings to close small gaps in groove outlines")
+    sp.add_argument("--shell", type=int, help="restrict to one shell id (0 = largest shell)")
+
+    cp = sub.add_parser("clean-paint", help="fill sculpted outlines and/or despeckle sub-triangle paint on a 3MF")
+    cp.add_argument("source", help="saved .3mf or job folder")
+    cp.add_argument("--out", required=True, help="new .3mf path")
+    cp.add_argument("--regions", help="groove panels .npy from sculpt-panels (enables outline filling)")
+    cp.add_argument("--fill-share", type=float, default=0.8, help="min majority color share to fill a region")
+    cp.add_argument("--fill-minor", type=float, default=5.0, help="max minor color area (mm²) to fill")
+    cp.add_argument("--despeck", type=float, default=0.5, help="merge sub-triangle specks smaller than this (mm²; 0 = off)")
+    cp.add_argument("--min-width", type=float, default=0.0, help="also merge slivers thinner than this (mm)")
+    cp.add_argument("--keep-slots", help="comma-separated slot numbers to never overwrite (e.g. '1' for black pupils)")
+    cp.add_argument("--protect", action="append", metavar="X,Y,Z,R", help="sphere to leave untouched (repeatable)")
+    cp.add_argument("--mirror-x", type=float, default=0.0, help="symmetry plane x for symmetric-detail check")
+    cp.add_argument("--no-symmetry", action="store_true", help="disable symmetric-detail skip check")
+    cp.add_argument("--shell", type=int, help="restrict despeckling to one shell id (0 = largest)")
+
+    mp = sub.add_parser("mirror-paint", help="mirror sub-triangle paint across x on a symmetric 3MF")
+    mp.add_argument("source", help="saved .3mf or job folder")
+    mp.add_argument("--out", required=True, help="new .3mf path")
+    mp.add_argument("--from", dest="source_side", choices=["left", "right"], default="left",
+                    help="painted side to copy from ('left' = x < mirror-x)")
+    mp.add_argument("--mirror-x", type=float, default=0.0, help="symmetry plane x (mm)")
+    mp.add_argument("--skip-shells", help="comma-separated shell ids to leave unmirrored (e.g. asymmetric tail)")
+
+    asup = sub.add_parser("add-supports", help="add FDM modeled breakaway supports into a 3MF as editable sub-parts")
+    asup.add_argument("source", help="job folder or saved .3mf")
+    asup.add_argument("--out", required=True, help="new .3mf path or output directory")
+    asup.add_argument("--style", choices=["fdm", "pin"], default="fdm",
+                      help="fdm = ribbed pillars, contour fins & X-trusses (default); pin = legacy tapered round pins")
+    asup.add_argument("--contact", choices=["gap", "clip-tab", "dissimilar"], default="gap",
+                      help="FDM top contact: gap (1-layer air gap, default), clip-tab (thin breakaway tooth), dissimilar (0-gap PETG)")
+    asup.add_argument("--z-gap", type=float, default=None,
+                      help="explicit FDM Z air gap in mm (default: 3MF layer_height for gap, 0.0 for dissimilar)")
+    asup.add_argument("--auto", action="store_true", help="auto-detect overhang ridges (fins) and hanging tips (pillars)")
+    asup.add_argument("--islands-only", action="store_true",
+                      help="only support true mid-air starting islands (2D layer-birth detection; leave sloping overhangs to PrusaSlicer auto-supports)")
+    asup.add_argument("--min-prominence", type=float, default=1.2,
+                      help="min free-floating height (mm) for --islands-only detection")
+    asup.add_argument("--at", action="append", metavar="X,Y,Z",
+                      help="add a routed support under this overhang point (centered print mm; repeatable)")
+    asup.add_argument("--strut", action="append", metavar="X1,Y1,Z1:X2,Y2,Z2",
+                      help="explicit start-to-end support beam / brace (repeatable)")
+    asup.add_argument("--spacing", type=float, default=12.0, help="min spacing between auto tips (mm)")
+    asup.add_argument("--overhang", type=float, default=45.0, help="overhang angle threshold from horizontal (deg)")
+    asup.add_argument("--pad", type=float, default=4.0, help="FDM flat top landing pad diameter (mm)")
+    asup.add_argument("--wall", type=float, default=1.6, help="FDM rib/fin wall thickness (mm; 1.6 = 4 perimeters on 0.4 nozzle)")
+    asup.add_argument("--span", type=float, default=6.0, help="FDM +-ribbed pillar arm-to-arm width (mm)")
+    asup.add_argument("--foot", type=float, default=None, help="flared bed pad diameter (mm; default 10 fdm, 7 pin)")
+    asup.add_argument("--max-angle", type=float, default=None, help="max dogleg lean from vertical (deg; default 25 fdm, 42 pin)")
+    asup.add_argument("--no-fins", action="store_true", help="disable auto contour-following breakaway fins (pillars only)")
+    asup.add_argument("--no-braces", action="store_true", help="disable X-truss cross-bracing between tall pillars")
+    asup.add_argument("--tip", type=float, default=0.7, help="pin-mode breakaway contact tip diameter (mm)")
+    asup.add_argument("--shaft", type=float, default=2.8, help="pin-mode main shaft diameter (mm)")
+    asup.add_argument("--embed", type=float, default=0.15,
+                      help="pin/clip-tab embed into model in mm (>0 bond to clip off; <0 air gap)")
+    asup.add_argument("--min-island", type=float, default=6.0, help="min overhang island area for auto mode (mm²)")
+    asup.add_argument("--min-height", type=float, default=None,
+                      help="ignore overhangs lower than this above bed (mm; default 12 for --islands-only, 8 otherwise)")
+    asup.add_argument("--max-struts", type=int, default=16, help="max number of auto bed pillars")
+    asup.add_argument("--allow-on-model", action="store_true",
+                      help="opt in to seated model-to-model pillars (default in FDM mode is bed-grounded only)")
+    asup.add_argument("--bed-only", action="store_true", help="disallow model-to-model supports (default for FDM)")
+    asup.add_argument("--slot", type=int, default=None,
+                      help="filament slot for supports (default: auto-match each support to the painted color it touches; "
+                           "0 = object base extruder; 1..N = force dedicated/breakaway spool)")
+    asup.add_argument("--no-render", action="store_true", help="skip preview render")
+
+    a = ap.parse_args()
+    return {"settings": cmd_settings, "prepare": cmd_prepare, "inspect": cmd_inspect, "segment": cmd_segment,
+            "check": cmd_check, "keep-paint": cmd_keep_paint, "propose": cmd_propose, "cut": cmd_cut,
+            "sculpt-panels": cmd_sculpt_panels, "clean-paint": cmd_clean_paint,
+            "mirror-paint": cmd_mirror_paint, "add-supports": cmd_add_supports}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

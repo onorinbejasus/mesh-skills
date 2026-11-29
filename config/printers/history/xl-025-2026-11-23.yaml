@@ -1,0 +1,23 @@
+# Prusa XL, 5 toolheads, 0.25 mm nozzles (the "Cryo" setup from the user's config bundle).
+# Update the slots to the spools actually loaded. Colors are matched against `color`, so use the
+# real spool color. Parts and edits refer to slots by name (white, skin, red...), so slot numbers can
+# differ between printers.
+
+printer:
+  preset: "Original Prusa XL - 5T Input Shaper 0.25 nozzle - Cryo"
+  # The bundle's active "0.2mm" print profile uses 0.55 mm extrusion width (made for 0.4-0.6 nozzles).
+  # Prusa's 0.25-nozzle profile is used instead; swap for "0.07mm DETAIL @XLIS 0.25" for max detail.
+  print_preset: "0.12mm SPEED @XLIS 0.25"
+  physical_printer: "My Precious"
+  nozzle_mm: 0.25
+  # settings forced on top of the presets (from the user's saved project, 2026-11-23)
+  config_overrides:
+    wipe_tower_x: "69.8811"
+    wipe_tower_y: "34.9551"
+
+slots:
+  1: { name: "Black PLA",  color: "#1A1A1A", preset: "Overture PLA @ XL - Cryo", loaded: true }
+  2: { name: "White PLA",  color: "#F2F2EE", preset: "Overture PLA @ XL - Cryo", loaded: true }
+  3: { name: "Skin PLA",   color: "#F2B08A", preset: "Overture PLA @ XL - Cryo", loaded: true }
+  4: { name: "Yellow PLA", color: "#F2D21B", preset: "Overture PLA @ XL - Cryo", loaded: true }
+  5: { name: "Red PLA",    color: "#C8202A", preset: "Overture PLA @ XL - Cryo", loaded: true }

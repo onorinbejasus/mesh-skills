@@ -1,0 +1,291 @@
+# Named parts for roar at --height 200, following the user's annotated outline:
+#   top teeth = white band along the upper lip edge; bottom and side lip = the outer ring (including
+#   the white band Meshy painted on the lower lip); bottom teeth = a strip just inside the lower lip.
+# All boundaries come from geometry: the lip edge is a level set of smoothed openness (a crisp line),
+# and the teeth are fixed-width bands along it. Texture patches gave ragged edges here.
+parts:
+  mouth opening:
+    region: {sphere: {center: [0, -10, 177.5], radius: 6.5}}
+    contour: {smooth: 60, below: 0.5, largest: true}
+    to: red
+  lips:
+    region: {sphere: {center: [0, -10, 177.5], radius: 6.5}}
+    not: [mouth opening]
+    to: skin
+  # Round 8: the mouth corners open sideways, so their inner walls (openness 0.5-0.9) fell on the lip
+  # side of the 0.5 rim and showed as skin wedges inside the mouth. Inside each corner box, skin below a
+  # heavily smoothed openness of 0.8 is mouth interior (a smooth edge; a raw-openness limit zigzagged
+  # into spikes on the folded corner). The outer lip front (raw openness >= 0.9) stays skin.
+  # Round 9: split at z 179.0. Upper corners (beside the upper teeth ends) keep 0.8; the side walls and
+  # lower corners use 0.62 smoothed, where the lip's inner roll starts (0.8 reached onto the outer lip).
+  # Parts draw on smoothed openness and checks test raw openness, so the checks leave a tolerance
+  # band: red is flagged only at raw >= 0.7, skin only at raw < 0.55.
+  right upper corner:
+    region: {box: {min: [1.6, -12.2, 179.0], max: [2.8, -10.3, 180.3]}}
+    contour: {smooth: 40, below: 0.8}
+    only: [skin]
+    to: red
+  left upper corner:
+    region: {box: {min: [-2.8, -12.2, 179.0], max: [-1.6, -10.3, 180.3]}}
+    contour: {smooth: 40, below: 0.8}
+    only: [skin]
+    to: red
+  right side and lower corner:
+    region: {box: {min: [1.6, -12.2, 175.3], max: [2.8, -10.3, 179.0]}}
+    contour: {smooth: 40, below: 0.62}
+    only: [skin]
+    to: red
+  left side and lower corner:
+    region: {box: {min: [-2.8, -12.2, 175.3], max: [-1.6, -10.3, 179.0]}}
+    contour: {smooth: 40, below: 0.62}
+    only: [skin]
+    to: red
+  upper teeth:
+    # Lip-side band reaching around the teeth ledge onto its front face (2.6 mm along the surface),
+    # cut flat at z 180.25 = the texture's upper teeth line. Crisp at both edges.
+    region: {box: {min: [-2.1, -14, 179.0], max: [2.1, -6, 180.25]}}
+    band: {inside: lips, from: mouth opening, width: 2.6}
+    to: white
+  # Lower teeth (round 6, from the user's side view): the band along the lip edge sat on the floor
+  # shelf and ran up the cheek walls, while the real teeth front (a forward-facing strip just behind
+  # the lower lip's top edge, y -11.9..-11.3, see `inspect --view left --section "x>-0.3"`) was skin.
+  lower teeth front:
+    # Round 7: bounded by the lip crease (a concave fold, x -1.6..+1.6, z 174.8 center -> 175.4 ends).
+    # The band starts at the mouth-opening edge and cannot cross the fold, so it stops at the lip line;
+    # crease_extent ends the row where the fold ends (the lip corners). Caught by the corner checks below.
+    region: {box: {min: [-2.0, -12.1, 174.6], max: [2.0, -11.3, 175.9]}, normal: {dir: [0, -1, 0], min: 0.5}}
+    band: {inside: lips, from: mouth opening, width: 1.8, barrier_deg: 25}   # the fold barrier, not the width, stops it at the lip line
+    crease_extent: {region: {box: {min: [-2.8, -12.8, 174.6], max: [2.8, -11.0, 176.2]}}, min_deg: 25, axis: x}
+    to: white
+  lower teeth biting edge:
+    region: {box: {min: [-2.0, -12.1, 175.4], max: [2.0, -11.55, 176.1]}, normal: {dir: [0, 0, 1], min: 0.5}}
+    crease_extent: {region: {box: {min: [-2.8, -12.8, 174.6], max: [2.8, -11.0, 176.2]}}, min_deg: 25, axis: x}
+    to: white
+  mouth floor front:
+    # the rest of the shelf behind the teeth is floor
+    region: {box: {min: [-2.4, -11.55, 175.3], max: [2.4, -9.5, 176.5]}, normal: {dir: [0, 0, 1], min: 0.3}, enclosed: 0.62}
+    except: [white]
+    to: red
+
+  # Round 10 (user: hair and brows missing color). Meshy painted lock tips/undersides, the scalp
+  # between locks and the temples skin-colored; texture can't fix that, geometry can.
+  # Round 11: clean edges from the smoothed texture margin, before the geometric hair rules.
+  fringe hair (texture edge):
+    region: {box: {min: [-11, -14, 192.2], max: [11, -3, 199]}, closer: {to: yellow, than: skin, by: -25, smooth: 8}}
+    to: yellow
+  left brow solid:
+    region: {box: {min: [-8.6, -14, 188.3], max: [-1.2, -6, 192.2]}, closer: {to: yellow, than: skin, by: -33, smooth: 6}}
+    to: yellow
+  right brow solid:
+    region: {box: {min: [1.2, -14, 188.3], max: [8.6, -6, 192.2]}, closer: {to: yellow, than: skin, by: -33, smooth: 6}}
+    to: yellow
+  hair locks (thin):
+    # shape diameter < 3.5 mm = sculpted hair strands (forehead/skull measure 11-27 mm)
+    region: {box: {min: [-12.5, -14, 192], max: [12.5, 12, 206]}, thin: 3.5}
+    only: [skin]
+    to: yellow
+  hair locks (thin, temples):
+    region: {box: {min: [-12.5, -9, 189.5], max: [-6, 12, 192]}, thin: 3.5}
+    only: [skin]
+    to: yellow
+  hair locks (thin, temples right):
+    region: {box: {min: [6, -9, 189.5], max: [12.5, 12, 192]}, thin: 3.5}
+    only: [skin]
+    to: yellow
+  hairline gaps:
+    # closing: fill skin gaps between locks and notches in the hairline narrower than ~4 mm;
+    # the wide forehead is untouched. Starts above the brows (z 192.2): from 189.5 it bridged
+    # brow-to-hairline onto the forehead (caught by "forehead skin stays skin").
+    region: {box: {min: [-12.5, -14, 192.2], max: [12.5, 12, 206]}}
+    close: {color: yellow, mm: 2.0}
+    only: [skin]
+    to: yellow
+  hairline gaps (temples left):
+    region: {box: {min: [-12.5, -9, 186], max: [-8.7, 12, 192.2]}}
+    close: {color: yellow, mm: 2.0}
+    only: [skin]
+    to: yellow
+  hairline gaps (temples right):
+    region: {box: {min: [8.7, -9, 186], max: [12.5, 12, 192.2]}}
+    close: {color: yellow, mm: 2.0}
+    only: [skin]
+    to: yellow
+  temple edges (left):
+    # the hair/skin edge on the temples is mottled at a scale of several mm; smooth it.
+    # Temples only (|x| >= 6): a full-width box smoothed brow and hairline onto the forehead.
+    region: {box: {min: [-12.5, -9, 185], max: [-6, 4, 199]}}
+    colors: [skin, yellow]
+    smooth: 12
+  temple edges (right):
+    region: {box: {min: [6, -9, 185], max: [12.5, 4, 199]}}
+    colors: [skin, yellow]
+    smooth: 12
+
+  hairline specks:
+    # the thin-lock rule leaves 0.01-0.04 mm2 yellow specks along the hairline; smooth them away
+    region: {box: {min: [-12.5, -14, 188.8], max: [12.5, 12, 206]}}
+    colors: [skin, yellow]
+    smooth: 3
+  forehead below the fringe:
+    # last hair rule: yellow on thick forehead skin (smoothed texture says skin) goes back to skin.
+    # It must run after the gap closing and speck smoothing, which otherwise bridge onto the forehead.
+    # Thin lock undersides are not thick, so they stay hair.
+    region: {box: {min: [-11, -14, 192.2], max: [11, -3, 199]}, closer: {to: yellow, than: skin, below: -25, smooth: 8}, thick: 5}
+    only: [yellow]
+    to: skin
+  left brow fill:
+    # close the gaps between the texture's separate brow strokes (user: fuller brows)
+    region: {box: {min: [-8.6, -14, 188.8], max: [-1.2, -6, 192.0]}, normal: {dir: [0, -1, 0], min: 0.3}}
+    close: {color: yellow, mm: 0.6}
+    only: [skin]
+    to: yellow
+  right brow fill:
+    region: {box: {min: [1.2, -14, 188.8], max: [8.6, -6, 192.0]}, normal: {dir: [0, -1, 0], min: 0.3}}
+    close: {color: yellow, mm: 0.6}
+    only: [skin]
+    to: yellow
+# Round 12: seeded whole-surface labeling (indx/labeling.py) for hair/brows vs skin on the head.
+# The texture has no sideburns and shorter brows than intended, so those come from seed strokes.
+# These strokes were placed by Claude from the user's marked screenshots; strokes painted in
+# PrusaSlicer (`keep-paint` overrides) are used as seeds automatically too.
+labeling:
+  - name: head hair and brows
+    labels: [skin, yellow]
+    region: {box: {min: [-13, -14, 176], max: [13, 14, 206]}, outside: {sphere: {center: [0, -10, 177.5], radius: 6.5}}}
+    # deliberate rule results are seeds; the solver decides only what no rule decided
+    lock_parts: [left brow solid, right brow solid, fringe hair (texture edge), hair locks (thin), forehead below the fringe]
+    # Seed strokes placed by Claude (lines) only produced thin strips: the texture and geometry give the
+    # sideburns and brow tips no extent, so their shape has to come from painted areas. Paint rough fills in
+    # PrusaSlicer, save, then: keep-paint JOB SAVED.3mf --out overrides/roar-200mm-strokes.npz --as-seeds
+    seeds: []
+
+# Second pass (`prepare` runs these automatically; `indx_pipeline.py check JOB` re-runs them).
+# Written as anatomy rules from the user's annotations, independent of how the parts are built.
+checks:
+  - name: teeth stay inside the lower lip corners
+    color: white
+    zone: {box: {min: [-3.0, -12.8, 174.4], max: [-1.65, -10.6, 176.0]}}   # opening ends at |x| ~1.62 here
+    max_mm2: 0.05
+  - name: teeth stay inside the lower lip corners (right)
+    color: white
+    zone: {box: {min: [1.65, -12.8, 174.4], max: [3.0, -10.6, 176.0]}}
+    max_mm2: 0.05
+  - name: no white on the fully open lower lip front
+    # lower lip only: the upper teeth fronts are as open as lips (profile cut), so this can't cover them
+    color: white
+    zone: {sphere: {center: [0, -10, 177.5], radius: 6.5}, box: {min: [-4, -14, 172], max: [4, -6, 176.2]}, open: 0.9}
+    max_mm2: 0.05
+  - name: no white on the inner cheek walls
+    color: white
+    zone: {box: {min: [-4, -12, 175.9], max: [4, -6, 179.3]}}
+    max_mm2: 0.05
+  - name: no red on the outer lips
+    # the lip front is >= 0.9 open; 0.8 also caught the corners' inner walls, which are mouth (round 8)
+    color: red
+    zone: {part: lips, open: 0.9}
+    max_mm2: 0.05
+  - name: lower teeth are one row
+    part: lower teeth front
+    pieces: 1
+    min_piece_mm2: 0.05
+  - name: upper teeth are one band
+    part: upper teeth
+    pieces: 1
+    min_piece_mm2: 0.05
+  - name: center of the lower teeth is all teeth
+    # catches gaps/notches (round 7 briefly had a skin notch at x 0 that no "wrong color" rule saw)
+    color: white
+    zone: {box: {min: [-1.0, -12.05, 174.95], max: [1.0, -11.5, 175.6]}, normal: {dir: [0, -1, 0], min: 0.5}}
+    min_fraction: 0.9
+    max_gap_mm2: 0.03
+  - name: center of the upper teeth is all teeth
+    color: white
+    zone: {box: {min: [-1.5, -13.0, 179.6], max: [1.5, -11.8, 180.2]}, normal: {dir: [0, -1, 0], min: 0.5}}
+    min_fraction: 0.9
+    max_gap_mm2: 0.03
+  # Round 8 (user's 3/4 views): skin wedges inside the four mouth corners (upper-teeth ends and lower
+  # corners). Corners open sideways, so their inner walls (raw openness 0.5-0.9) fell on the lip side.
+  - name: no skin inside the right upper corner
+    color: skin
+    zone: {box: {min: [1.6, -12.2, 179.0], max: [2.8, -10.3, 180.3]}, enclosed: 0.75}
+    max_mm2: 0.05
+  - name: no skin inside the left upper corner
+    color: skin
+    zone: {box: {min: [-2.8, -12.2, 179.0], max: [-1.6, -10.3, 180.3]}, enclosed: 0.75}
+    max_mm2: 0.05
+  - name: no skin inside the right side and lower corner
+    color: skin
+    zone: {box: {min: [1.6, -12.2, 175.3], max: [2.8, -10.3, 179.0]}, enclosed: 0.55}
+    max_mm2: 0.05
+  - name: no skin inside the left side and lower corner
+    color: skin
+    zone: {box: {min: [-2.8, -12.2, 175.3], max: [-1.6, -10.3, 179.0]}, enclosed: 0.55}
+    max_mm2: 0.05
+  # Round 9 (user: corners now too zealous, red reaches the outer lip on the side walls and beside the
+  # lower teeth). Measured: the lip's inner roll starts at openness ~0.65 there.
+  - name: no red on the lip roll of the side walls
+    color: red
+    zone: {box: {min: [2.1, -13.5, 176.4], max: [3.3, -10.0, 179.0]}, open: 0.7}
+    max_mm2: 0.05
+  - name: no red on the lip roll of the side walls (left)
+    color: red
+    zone: {box: {min: [-3.3, -13.5, 176.4], max: [-2.1, -10.0, 179.0]}, open: 0.7}
+    max_mm2: 0.05
+  - name: no red on the lip beside the lower teeth
+    color: red
+    zone: {box: {min: [1.5, -13.5, 175.2], max: [3.0, -10.0, 176.4]}, open: 0.7}
+    max_mm2: 0.05
+  - name: no red on the lip beside the lower teeth (left)
+    color: red
+    zone: {box: {min: [-3.0, -13.5, 175.2], max: [-1.5, -10.0, 176.4]}, open: 0.7}
+    max_mm2: 0.05
+  # Round 10 (user: hair and brows missing color). Pale blond over skin matched to skin.
+  # Color margin = dE(skin) - dE(yellow): clearly-skin texture <= -25, pale hair/brow strokes > -12/-22.
+  - name: pale hair is hair (front hairline and fringe)
+    color: yellow
+    zone: {box: {min: [-11, -14, 192.2], max: [11, -3, 202]}, closer: {to: yellow, than: skin, by: -12}}
+    min_fraction: 0.9
+  - name: pale hair is hair (temples)
+    color: yellow
+    zone: {box: {min: [-12, -9, 185], max: [12, 0, 198]}, closer: {to: yellow, than: skin, by: -12}, normal: {dir: [0, -1, 0], min: -0.2}}
+    min_fraction: 0.85
+  - name: forehead skin stays skin
+    # forehead = thick skull surface; lock undersides overhanging it are thin (~0.8 mm) and are hair
+    color: yellow
+    zone: {box: {min: [-4, -14, 191.6], max: [4, -3, 196]}, closer: {to: yellow, than: skin, below: -25}, thick: 5}
+    max_mm2: 0.2
+  - name: brows are full (left)
+    color: yellow
+    zone: {box: {min: [-8.6, -14, 188.8], max: [-1.2, -6, 192]}, normal: {dir: [0, -1, 0], min: 0.3}, closer: {to: yellow, than: skin, by: -22}}
+    min_fraction: 0.85
+  - name: brows are full (right)
+    color: yellow
+    zone: {box: {min: [1.2, -14, 188.8], max: [8.6, -6, 192]}, normal: {dir: [0, -1, 0], min: 0.3}, closer: {to: yellow, than: skin, by: -22}}
+    min_fraction: 0.85
+  - name: no brow spill onto the eyelids
+    # guards OUTSIDE the brows; the skin-colored gaps between brow strokes are allowed to fill
+    color: yellow
+    zone: {box: {min: [-8.6, -14, 186.5], max: [8.6, -6, 188.6]}, normal: {dir: [0, -1, 0], min: 0.3}}
+    max_mm2: 0.1
+  # Round 11 (user: missed spots on the hair, brows not fully colored). Per-face texture tests leave
+  # mottled edges; these use the margin smoothed over ~0.5-1 mm. Measured: brows skin < -40, brow >= -35;
+  # fringe skin < -40, hair >= -10.
+  - name: brow is one solid band (left)
+    color: yellow
+    zone: {box: {min: [-8.6, -14, 188.3], max: [-1.2, -6, 192.2]}, closer: {to: yellow, than: skin, by: -33, smooth: 6}}
+    min_fraction: 0.95
+    max_gap_mm2: 0.03
+  - name: brow is one solid band (right)
+    color: yellow
+    zone: {box: {min: [1.2, -14, 188.3], max: [8.6, -6, 192.2]}, closer: {to: yellow, than: skin, by: -33, smooth: 6}}
+    min_fraction: 0.95
+    max_gap_mm2: 0.03
+  - name: fringe hair is solid
+    color: yellow
+    zone: {box: {min: [-11, -14, 192.2], max: [11, -3, 199]}, closer: {to: yellow, than: skin, by: -25, smooth: 8}}
+    min_fraction: 0.95
+    max_gap_mm2: 0.03
+  - name: no hair specks on the forehead skin
+    color: yellow
+    zone: {box: {min: [-11, -14, 192.2], max: [11, -3, 199]}, closer: {to: yellow, than: skin, below: -25, smooth: 8}, thick: 5}
+    max_mm2: 0.05
