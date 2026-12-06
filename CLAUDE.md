@@ -2,8 +2,9 @@
 
 Turns a textured model (usually from Meshy) into a PrusaSlicer project for the
 Prusa CORE One+ INDX, with every triangle assigned to a filament that is
-actually loaded. **A human reviews and prints. Never upload G-code to, or start,
-any printer from this project.**
+actually loaded. **A human reviews and starts every print. Uploading G-code to a
+printer's storage (upload-only, never auto-start) is allowed only when the user
+explicitly gives the okay. Never start a print on any printer from this project.**
 
 ## Printers
 `--printer NAME` picks `config/printers/NAME.yaml` (printer preset, print preset, physical printer,
@@ -21,7 +22,7 @@ attributes (plus `Metadata/Slic3r_facets_annotation.json`), wraps the mesh in tw
 object extruder in `Metadata/PrusaSlicer3_project.json`; `userpaint.saved_base_extruder` reads both formats.
 Their presets and physical printers live in `~/Library/Application Support/PrusaSlicer` (bundle export:
 ~/Downloads/PrusaSlicer_config_bundle.ini). `printer_config()` writes `physical_printer_settings_id`, so
-PrusaSlicer selects the physical printer when it opens a project. Never send to it.
+PrusaSlicer selects the physical printer when it opens a project. Only upload to storage with explicit user okay, and never start a print.
 Parts and edits refer to slots by name, so they work on any printer. If a profile turns the wipe tower on,
 it is parked at (20, 20): the default spot overlaps a centered model and the PrusaSlicer CLI
 segfaults in its conflict check (the user then sees a "PrusaSlicer quit" dialog).

@@ -124,10 +124,12 @@ doesn't). What to expect, from roar:
 Settings: `--min-share 0.25` (looser voting finds more), `--max-cover 0.2` (drops whole-figure outlines),
 `--device cpu` (no GPU, ~15x slower). Nothing stays running on gojo after a run.
 
-**In conversation (MCP):** the `gojo-seg` MCP server gives Claude the same model directly. Ask things like
-"Find the teeth and lips in this screenshot" (with an image path), "Is gojo up?", or "Propose eyebrows for
-the latest roar job". Tools: `gojo_status`, `segment_image` (any image + names, returns an overlay saved in
-`jobs/_segment/`), `propose_features` (the `propose` command). It's set up in `.mcp.json`; Claude Code asks
+**In conversation (MCP):** the `gojo-seg` MCP server gives Claude the same models directly. Ask things like
+"Find the teeth and lips in this screenshot" (with an image path), "Remove the background from this photo",
+"Is gojo up?", or "Propose eyebrows for the latest roar job". Tools: `gojo_status`, `segment_image`
+(any image + names, returns an overlay saved in `jobs/_segment/`), `remove_background` (PramaLLC/BEN3
+background removal, transparent or solid color, optional crop/square, saved in `jobs/_bgremove/`),
+`propose_features` (the `propose` command). It's set up in `.mcp.json`; Claude Code asks
 you to approve it the first time a new session starts in this folder.
 
 ## 4. Your strokes (in PrusaSlicer)
@@ -209,6 +211,20 @@ PY add-supports jobs/NAME --out jobs/NAME-sup --islands-only         # only true
 PY add-supports jobs/NAME --out jobs/NAME-sup --auto --contact gap   # full bed-grounded fins + braced pillars
 PY add-supports SAVED.3mf --out SAVED-sup.3mf --at=-38,5,48 --at=38,5,48 --contact clip-tab
 PY add-supports SAVED.3mf --out SAVED-sup.3mf --auto --contact dissimilar --slot 8   # 0-gap PETG on T8
+# multi-color FDM halftone texture processor (column-locked basket-weave / grain-minimized N-spool mixing):
+PY halftone --swatch --printer xl-025 --out jobs/xl-halftone-swatch  # calibration cylinder + rainbow test chart
+PY halftone --vase-shape cylinder --height 110 --vase-diameter 74 --image photo.jpg --repeat 1 --rot 90 --frame-back "#1A1A1A" --white-balance --gamma 0.65 --smooth 0.45 --printer xl-025 --out jobs/cyl-halftone-xl
+PY halftone vase.stl --image art.png --z-up --vase --perimeters 4 --screen weave --height 120 --printer xl-025 --out jobs/vase-halftone-xl
+# filament calibration & PrusaSlicer 2.9 preset tuning (INDX HF0.4, XL 0.25 & 0.4 Cryo):
+.venv/bin/python tools/filament_cal.py lookup --brand "Overture" --material "PLA" --printer indx
+.venv/bin/python tools/filament_cal.py init --brand "Overture" --material "PLA Matte" --color "Sakura Pink" --temp-min 190 --temp-max 220 --printer indx
+.venv/bin/python tools/filament_cal.py generate overture-pla-matte-sakura-pink --test temp --printer indx --slot 1 --slice
+.venv/bin/python tools/filament_cal.py apply overture-pla-matte-sakura-pink --printer indx --temp 205 --em 0.97 --pa 0.024 --status tuned
+# image background removal on gojo (PramaLLC/BEN3; for Meshy image-to-3D, halftone textures, general prep):
+PY remove-bg photo.jpg                                          # transparent RGBA PNG -> photo_nobg.png
+PY remove-bg photo.jpg --crop --pad 0.08 --square --out clean.png   # tight-cropped 1:1 cutout for Meshy
+PY remove-bg photo.jpg --bg white --save-mask                   # composite on solid background + save alpha matte
+PY remove-bg img1.jpg img2.jpg --out cleaned/                   # batch multiple images in one gojo session
 ```
 Re-run any job exactly: copy `rerun` from its `report.json` and add a new `--out`.
 
@@ -216,13 +232,16 @@ Re-run any job exactly: copy `rerun` from its `report.json` and add a new `--out
 | Path | What |
 |---|---|
 | `config/printers/*.yaml` | Printer, print profile, loaded spools |
+| `config/filament_library.yaml` | Calibrated filament catalog (spool specs, real hex, TD, per-printer tuned values) |
 | `jobs/` | One folder per run |
 | `edits/`, `parts/` | Per-model rules (Claude writes these) |
 | `overrides/` | Your paint, extracted by keep-paint |
-| `manual/` | Backups of every project you saved |
+| `manual/` | Backups of every project you saved (and `preset_backups/` for overwritten 2.9 `.ini` presets) |
+| `tools/filament_cal.py` | Filament calibration & PrusaSlicer 2.9 preset CLI |
 | `tools/gojo_seg/serve.py` | The segmentation service that runs on gojo (copied to `C:\Users\tluci\meshy-seg`) |
 | `tools/gojo.sh` | Runs a PowerShell script on gojo over SSH |
 | `tools/gojo_mcp.py`, `.mcp.json` | The `gojo-seg` MCP server and its registration |
+| `.agents/skills/calibrate-filament/` | Filament onboarding & test-print calibration skill (`SKILL.md` + visual tuning guide) |
 | `.claude/skills/enhance-paint-details/` | How Claude fixes details (lessons from roar) |
 | `.claude/skills/cut-for-printing/` | How Claude splits models into printable parts |
 | `.claude/skills/add-model-supports/` | How to add modeled breakaway support struts directly into a 3MF |

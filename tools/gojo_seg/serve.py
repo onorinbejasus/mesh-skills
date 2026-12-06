@@ -1,14 +1,19 @@
-"""Text-prompted image segmentation service (runs on gojo, Intel Arc via PyTorch XPU).
+"""Image segmentation & background removal service (runs on gojo, Intel Arc via PyTorch XPU).
 
-Grounding DINO finds boxes for words ("eyebrow", "sideburn"), SAM 2 turns each box into a pixel mask.
+Models are lazy-loaded on first request so background removal doesn't pay the startup cost of
+Grounding DINO + SAM 2 (and vice versa).
 Binds to 127.0.0.1 only: the Mac reaches it through an SSH tunnel that also owns this process, so the
 service (and its GPU memory) goes away when the tunnel closes.
 
-POST /segment  {"images": [png base64...], "prompts": ["eyebrow", ...],
-                "box_threshold": 0.3, "text_threshold": 0.25}
+POST /segment   {"images": [png base64...], "prompts": ["eyebrow", ...],
+                 "box_threshold": 0.3, "text_threshold": 0.25}
 -> {"results": [ {prompt: {"mask": png base64 (0/255, union of detections), "boxes": [[x0,y0,x1,y1,score]...]}}
                  per image ]}
-GET /health -> device and model names
+
+POST /remove-bg {"images": [png/jpg base64...], "image_size": 1024, "batch_size": 4}
+-> {"masks": [png base64 (8-bit L alpha 0..255) per image], "model": "PramaLLC/BEN3", "device": ..., "elapsed_s": ...}
+
+GET /health -> device, dtype, loaded models
 """
 from __future__ import annotations
 
@@ -38,6 +43,7 @@ def print(*a, **k):                                  # noqa: A001  logging must 
 DINO_ID = "IDEA-Research/grounding-dino-base"
 SAM2_ID = "facebook/sam2.1-hiera-large"
 SAM1_ID = "facebook/sam-vit-huge"
+BEN3_ID = "PramaLLC/BEN3"
 
 
 def pick_device(prefer: str = "B60") -> tuple[str, bool]:
@@ -57,7 +63,6 @@ class Segmenter:
         self.device = device
         self.batch_size = max(1, int(batch_size))
         self.use_bf16 = bool(use_bf16 and device.startswith("xpu"))
-        self._lock = threading.Lock()
         t = time.time()
         self.dino_proc = AutoProcessor.from_pretrained(DINO_ID)
         self.dino = AutoModelForZeroShotObjectDetection.from_pretrained(DINO_ID).to(device).eval()
@@ -134,6 +139,79 @@ class Segmenter:
         return m.reshape(-1, *m.shape[-2:]).any(0), image_embeddings
 
 
+class BgRemover:
+    """Foreground alpha matting with PramaLLC/BEN3 (DINOv3 ViT-B/16 + DPT multi-hypothesis head)."""
+
+    @staticmethod
+    def _load_ben3(device: str, image_size: int):
+        from ben3 import BEN3
+        from ben3.model import DPTSegmentation
+        from huggingface_hub import hf_hub_download
+
+        ckpt_path = hf_hub_download(repo_id=BEN3_ID, filename="ben3.pth")
+        try:
+            return BEN3(ckpt_path, image_size=int(image_size), device=device, use_fp16=False)
+        except RuntimeError as e:
+            if "encoder.model.layer." not in str(e):
+                raise
+            # transformers 5.x moved DINOv3ViTModel's `layer.*` under `model.layer.*`; remap cleanly
+            inst = object.__new__(BEN3)
+            inst.image_size = int(image_size)
+            inst._requested_fp16 = False
+            inst.device = torch.device(device)
+            inst.use_fp16 = False
+            inst.fp = torch.float32
+            inst.amp_dtype = torch.float16
+            inst.model = DPTSegmentation().to(device=inst.device, dtype=inst.fp).eval()
+            sd = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+            remapped = {
+                (k.replace("encoder.layer.", "encoder.model.layer.", 1) if k.startswith("encoder.layer.") else k): v
+                for k, v in sd.items()
+            }
+            inst.model.load_state_dict(remapped, strict=True)
+            inst._imagenet_mean = torch.tensor([0.485, 0.456, 0.406], dtype=torch.float32,
+                                               device=inst.device).view(1, 3, 1, 1)
+            inst._imagenet_std = torch.tensor([0.229, 0.224, 0.225], dtype=torch.float32,
+                                              device=inst.device).view(1, 3, 1, 1)
+            inst._compiled = False
+            inst._compile_mode = "reduce-overhead"
+            print("remapped BEN3 DINOv3 encoder.layer.* -> encoder.model.layer.* for transformers 5.x", flush=True)
+            return inst
+
+    def __init__(self, device: str, use_bf16: bool = True, image_size: int = 1024):
+        self.device = device
+        self.use_bf16 = bool(use_bf16 and device.startswith("xpu"))
+        self.dtype_label = "bfloat16-autocast" if self.use_bf16 else "float32"
+        t = time.time()
+        self.model = self._load_ben3(device=device, image_size=image_size)
+        print(f"bg model loaded in {time.time() - t:.1f}s: {BEN3_ID} on {device} ({self.dtype_label})", flush=True)
+
+    def _autocast(self):
+        if self.use_bf16:
+            return torch.amp.autocast(device_type="xpu", dtype=torch.bfloat16)
+        return contextlib.nullcontext()
+
+    @torch.inference_mode()
+    def masks(self, imgs: list[Image.Image], image_size: int | None = None,
+              batch_size: int = 4) -> list[np.ndarray]:
+        """Return list of uint8 (H, W) alpha masks (0..255) matching each input image's size."""
+        if not imgs:
+            return []
+        bs = max(1, int(batch_size))
+        prev_size = self.model.image_size
+        if image_size is not None and int(image_size) > 0:
+            self.model.image_size = int(image_size)
+        try:
+            out: list[np.ndarray] = []
+            for i in range(0, len(imgs), bs):
+                chunk = imgs[i:i + bs]
+                with self._autocast():
+                    out.extend(self.model.predict_masks(chunk))
+            return out
+        finally:
+            self.model.image_size = prev_size
+
+
 def b64png(a: np.ndarray) -> str:
     buf = io.BytesIO()
     Image.fromarray(a).save(buf, "PNG")
@@ -143,26 +221,58 @@ def b64png(a: np.ndarray) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--selftest", action="store_true", help="load models, run one image, exit")
+    ap.add_argument("--selftest", action="store_true", help="load seg models, run one image, exit")
+    ap.add_argument("--selftest-bg", action="store_true", help="load BEN3, run one image, exit")
+    ap.add_argument("--preload", choices=["none", "seg", "bg", "all"], default="none",
+                    help="models to load at startup (default: none, lazy-load on first request)")
     ap.add_argument("--device", help="xpu, xpu:N or cpu (default: the Arc Pro B60 if visible, else any XPU)")
     ap.add_argument("--fp32", action="store_true", help="disable bfloat16 autocast on XPU")
-    ap.add_argument("--batch-size", type=int, default=4, help="Grounding DINO image batch size")
+    ap.add_argument("--batch-size", type=int, default=4, help="default image batch size")
     a = ap.parse_args()
     if a.device:
         dev, cpu_fallback = a.device, False
     else:
         dev, cpu_fallback = pick_device()
-    seg = Segmenter(dev, use_bf16=not a.fp32, batch_size=a.batch_size)
+    use_bf16 = not a.fp32
+    dtype_label = "bfloat16-autocast" if (use_bf16 and dev.startswith("xpu")) else "float32"
 
-    if a.selftest:
+    gpu_lock = threading.Lock()
+    models: dict[str, object] = {"seg": None, "bg": None}
+
+    def get_seg() -> Segmenter:
+        if models["seg"] is None:
+            models["seg"] = Segmenter(dev, use_bf16=use_bf16, batch_size=a.batch_size)
+        return models["seg"]
+
+    def get_bg() -> BgRemover:
+        if models["bg"] is None:
+            models["bg"] = BgRemover(dev, use_bf16=use_bf16)
+        return models["bg"]
+
+    if a.selftest or a.selftest_bg:
         img = Image.new("RGB", (512, 512), (230, 200, 180))
         from PIL import ImageDraw
         ImageDraw.Draw(img).ellipse((150, 150, 360, 360), fill=(200, 30, 30))
-        t = time.time()
-        boxes = seg.detect(img, "red circle", 0.25, 0.2)
-        m, _ = seg.masks(img, boxes)
-        print(f"selftest: {len(boxes)} boxes, mask {m.sum()} px (expect ~34,600), {time.time() - t:.2f}s", flush=True)
+        if a.selftest:
+            seg = get_seg()
+            t = time.time()
+            boxes = seg.detect(img, "red circle", 0.25, 0.2)
+            m, _ = seg.masks(img, boxes)
+            print(f"selftest: {len(boxes)} boxes, mask {m.sum()} px (expect ~34,600), {time.time() - t:.2f}s",
+                  flush=True)
+        if a.selftest_bg:
+            bg = get_bg()
+            t = time.time()
+            m = bg.masks([img])[0]
+            fg = int((m > 127).sum())
+            print(f"selftest-bg: mask shape {m.shape}, fg {fg} px ({100 * fg / m.size:.1f}%), {time.time() - t:.2f}s",
+                  flush=True)
         return 0
+
+    if a.preload in ("seg", "all"):
+        get_seg()
+    if a.preload in ("bg", "all"):
+        get_bg()
 
     from fastapi import FastAPI
     import uvicorn
@@ -170,20 +280,29 @@ def main() -> int:
 
     @app.get("/health")
     def health():
-        return {"device": seg.device, "dtype": seg.dtype_label, "batch_size": seg.batch_size,
-                "cpu_fallback": cpu_fallback, "detector": DINO_ID, "segmenter": seg.sam_name}
+        seg = models["seg"]
+        return {
+            "device": dev,
+            "dtype": dtype_label,
+            "batch_size": a.batch_size,
+            "cpu_fallback": cpu_fallback,
+            "detector": DINO_ID,
+            "segmenter": seg.sam_name if seg is not None else SAM2_ID,
+            "bg_remover": BEN3_ID,
+            "loaded": [k for k, v in models.items() if v is not None],
+        }
 
     @app.post("/segment")
     def segment(req: dict):
         try:
-            with seg._lock:
-                return _segment(req)
+            with gpu_lock:
+                return _segment(get_seg(), req)
         except Exception:                            # send the traceback back so the Mac can show it
             import traceback
             from fastapi.responses import JSONResponse
             return JSONResponse({"error": traceback.format_exc()}, status_code=500)
 
-    def _segment(req: dict):
+    def _segment(seg: Segmenter, req: dict):
         t = time.time()
         bt, tt = float(req.get("box_threshold", 0.3)), float(req.get("text_threshold", 0.25))
         # boxes bigger than this share of the image are dropped before SAM: "arm" also boxes the whole figure,
@@ -210,6 +329,32 @@ def main() -> int:
         print(f"segment: {len(imgs)} images x {len(prompts)} prompts in {time.time() - t:.1f}s ({seg.dtype_label})",
               flush=True)
         return {"results": results}
+
+    @app.post("/remove-bg")
+    def remove_bg(req: dict):
+        try:
+            with gpu_lock:
+                return _remove_bg(get_bg(), req)
+        except Exception:
+            import traceback
+            from fastapi.responses import JSONResponse
+            return JSONResponse({"error": traceback.format_exc()}, status_code=500)
+
+    def _remove_bg(bg: BgRemover, req: dict):
+        t = time.time()
+        image_size = int(req.get("image_size", 1024))
+        batch_size = int(req.get("batch_size", a.batch_size))
+        imgs = [Image.open(io.BytesIO(base64.b64decode(s))).convert("RGB") for s in req["images"]]
+        masks = bg.masks(imgs, image_size=image_size, batch_size=batch_size)
+        elapsed = time.time() - t
+        print(f"remove-bg: {len(imgs)} image(s) @ {image_size}px in {elapsed:.2f}s ({bg.dtype_label})", flush=True)
+        return {
+            "masks": [b64png(m) for m in masks],
+            "model": BEN3_ID,
+            "device": bg.device,
+            "dtype": bg.dtype_label,
+            "elapsed_s": round(elapsed, 3),
+        }
 
     print(f"READY http://127.0.0.1:{a.port}", flush=True)
     uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning")

@@ -157,6 +157,27 @@ class Service:
                     p["mask"] = np.array(Image.open(io.BytesIO(base64.b64decode(p["mask"])))) > 127
         return res
 
+    def remove_bg(self, images: list[np.ndarray], image_size: int = 1024,
+                  batch_size: int = 4) -> list[np.ndarray]:
+        """Run BEN3 background removal on gojo. Returns uint8 (H, W) alpha masks (0..255)."""
+        def enc(a: np.ndarray) -> str:
+            buf = io.BytesIO()
+            Image.fromarray(a).save(buf, "PNG")
+            return base64.b64encode(buf.getvalue()).decode()
+        body = json.dumps({"images": [enc(a) for a in images],
+                           "image_size": int(image_size),
+                           "batch_size": int(batch_size)}).encode()
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/remove-bg", body,
+                                     {"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=1800) as r:
+                raw_masks = json.loads(r.read())["masks"]
+        except urllib.error.HTTPError as e:
+            raise RuntimeError("background removal service error:\n"
+                               + e.read().decode(errors="replace")[-3000:]) from None
+        return [np.array(Image.open(io.BytesIO(base64.b64decode(m))).convert("L"), dtype=np.uint8)
+                for m in raw_masks]
+
     def __exit__(self, *exc) -> None:
         try:
             self._stop_remote()                      # frees the GPU memory on gojo

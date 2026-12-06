@@ -1,0 +1,873 @@
+# Calibrated filament library (managed by calibrate-filament skill & tools/filament_cal.py).
+# Tracks spool specs, real measured colors, transmission distances, and per-printer
+# PrusaSlicer 2.9 tuned presets.
+
+version: 1
+filaments:
+  elegoo-pla-black:
+    brand: Elegoo
+    material: PLA
+    base_material: PLA
+    color_name: Black
+    color_hex: '#1E1F20'
+    color_measured: true
+    recommended:
+      nozzle_min_c: 195
+      nozzle_max_c: 225
+      bed_min_c: 35
+      bed_max_c: 60
+    physical:
+      diameter_mm: 1.75
+      density_g_cm3: 1.24
+      cost_per_kg: 12.49
+      spool_weight_g: 0.0
+      abrasive: false
+      drying: 45-50°C for 4-6h
+      transmission_distance_mm: 0.6
+    notes: '[2026-12-01 23:02 xl-025] Temp tower 195-225C: 225C cleanest overhangs, bridge, sheen & bond;
+      195-205C snapped cleanly at layer lines
+
+      [2026-12-02 00:39 xl-025] Ellis flow coarse pass (91-109%): 100% felt smoothest & best fused (91%
+      gapped, 106-109% ridged)
+
+      [2026-12-02 20:01 xl-025] PA tower (0.04-0.18): 0.08-0.10 sharpest 90deg corners; 0.16-0.18 starved
+      corners
+
+      [2026-12-02 21:31 xl-025] Native G1 E retract tower (0.2-1.4mm): 0.60mm spotless with headroom above
+      0.40mm, reduces 0.25mm heat-creep risk
+
+      [2026-12-02 22:34 xl-025] MVS tower (2.0-7.4 mm3/s): clean all the way to 7.4 mm3/s (199 mm/s);
+      set safe 85% cap at 6.3 mm3/s
+
+      [2026-12-02 23:03 xl-025] Swatch: 3rd step from bottom (0.6mm) completely opaque; dead-neutral glossy
+      black (~#1E1F20 diffuse, ~#303232 under ring light)
+
+      [2026-12-03 17:52 indx] Temp tower 195-225C on HF0.4: 215C cleanest bridge (zero dropped loops),
+      sharp cone tip & glossy overhang
+
+      [2026-12-03 18:50 indx] Ellis 5-chip flow pass (94-106%): sweet spot between 97-100%, locked in
+      0.98
+
+      [2026-12-03 19:59 indx] PA tower (0.005-0.055) on HF0.4: 0.020-0.030 razor-sharp 90deg corners;
+      locked in 0.028
+
+      [2026-12-03 21:57 indx] Retract tower (0.2-1.4mm) on HF0.4: no stringing in any band, 0.4mm for
+      headroom. MVS tower (8-26 mm3/s): glossy through 22, slight texture change at 24-26; set 18 (~85%
+      of 22). Color/TD carried from XL swatch (#1E1F20, opaque 0.6mm).'
+    updated_at: 2026-12-03 21:57
+    created_at: 2026-12-01 20:55
+    calibrations:
+      xl-025:
+        preset_name: Elegoo PLA @XL - Cryo
+        base_preset: Elegoo PLA @XL - Lower
+        base_source: user
+        status: tuned
+        tuned:
+          temperature: 225
+          first_layer_temperature: 230
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 1.0
+          pressure_advance: 0.09
+          retract_length: 0.6
+          retract_speed: 40
+          max_volumetric_speed: 6.3
+          idle_temperature: 70
+        history:
+        - at: 2026-12-01 20:55
+          event: init
+          detail: Bootstrapped from Elegoo PLA @XL - Lower (user)
+        - at: 2026-12-01 23:02
+          event: apply
+          detail: 'temperature: 205 -> 225; first_layer_temperature: 215 -> 230 | Temp tower 195-225C:
+            225C cleanest overhangs, bridge, sheen & bond; 195-205C snapped cleanly at layer lines'
+        - at: 2026-12-02 00:39
+          event: apply
+          detail: 'extrusion_multiplier: 1.0 -> 1.0 | Ellis flow coarse pass (91-109%): 100% felt smoothest
+            & best fused (91% gapped, 106-109% ridged)'
+        - at: 2026-12-02 20:01
+          event: apply
+          detail: 'pressure_advance: 0.072 -> 0.09 | PA tower (0.04-0.18): 0.08-0.10 sharpest 90deg corners;
+            0.16-0.18 starved corners'
+        - at: 2026-12-02 21:31
+          event: apply
+          detail: 'retract_length: 0.8 -> 0.6; retract_speed: None -> 40 | Native G1 E retract tower (0.2-1.4mm):
+            0.60mm spotless with headroom above 0.40mm, reduces 0.25mm heat-creep risk'
+        - at: 2026-12-02 22:34
+          event: apply
+          detail: 'max_volumetric_speed: 10.0 -> 6.3 | MVS tower (2.0-7.4 mm3/s): clean all the way to
+            7.4 mm3/s (199 mm/s); set safe 85% cap at 6.3 mm3/s'
+        - at: 2026-12-02 23:03
+          event: apply
+          detail: 'color_hex: #1E1F20 (measured); TD: 0.60 mm | Swatch: 3rd step from bottom (0.6mm) completely
+            opaque; dead-neutral glossy black (~#1E1F20 diffuse, ~#303232 under ring light)'
+      indx:
+        preset_name: Elegoo PLA - INDX
+        base_preset: Elegoo PLA - INDX
+        base_source: user
+        status: tuned
+        tuned:
+          temperature: 215
+          first_layer_temperature: 220
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.98
+          pressure_advance: 0.028
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 18.0
+          idle_temperature: null
+        history:
+        - at: 2026-12-02 23:57
+          event: init
+          detail: Bootstrapped from Elegoo PLA - INDX (user)
+        - at: 2026-12-03 17:52
+          event: apply
+          detail: 'temperature: 205 -> 215; first_layer_temperature: 215 -> 220 | Temp tower 195-225C
+            on HF0.4: 215C cleanest bridge (zero dropped loops), sharp cone tip & glossy overhang'
+        - at: 2026-12-03 18:50
+          event: apply
+          detail: 'extrusion_multiplier: 1.0 -> 0.98 | Ellis 5-chip flow pass (94-106%): sweet spot between
+            97-100%, locked in 0.98'
+        - at: 2026-12-03 19:59
+          event: apply
+          detail: 'pressure_advance: 0.027 -> 0.028 | PA tower (0.005-0.055) on HF0.4: 0.020-0.030 razor-sharp
+            90deg corners; locked in 0.028'
+        - at: 2026-12-03 21:57
+          event: apply
+          detail: 'retract_length: 0.8 -> 0.4; retract_speed: None -> 40; max_volumetric_speed: 15.0 ->
+            18.0 | Retract tower (0.2-1.4mm) on HF0.4: no stringing in any band, 0.4mm for headroom. MVS
+            tower (8-26 mm3/s): glossy through 22, slight texture change at 24-26; set 18 (~85% of 22).
+            Color/TD carried from XL swatch (#1E1F20, opaque 0.6mm).'
+  sunlu-pla-cyan:
+    brand: Sunlu
+    material: PLA
+    base_material: PLA
+    color_name: Cyan
+    color_hex: '#317AB9'
+    color_measured: true
+    recommended:
+      nozzle_min_c: 200
+      nozzle_max_c: 220
+      bed_min_c: 35
+      bed_max_c: 60
+    physical:
+      diameter_mm: 1.75
+      density_g_cm3: 1.23
+      cost_per_kg: 11.0
+      spool_weight_g: 162.0
+      abrasive: false
+      drying: 45-50°C for 4-6h
+      transmission_distance_mm: 1.6
+    notes: '[2026-12-03 17:52 xl-025] Temp tower 205-225C: rock-solid bond everywhere; 215C cleanest overhang/bridge
+      with minimal multicolor ooze
+
+      [2026-12-03 21:54 xl-025] Ellis 5-chip flow pass (94-106%) on shared cyan+yellow plate: 100% best,
+      kept EM 1.00
+
+      [2026-12-04 20:11 xl-025] Reversed PA tower (0.12 bottom -> 0.02 top): 0.10-0.12 pinched walls &
+      rounded apex at base; crispest corners 0.02-0.06; chose 0.045. Earlier 0.06-0.16 tower frayed apex
+      from ~0.10 up.
+
+      [2026-12-04 21:06 xl-025] Retract plate (0.2-1.2mm): no stringing in any band; 0.4mm for headroom
+
+      [2026-12-05 01:53 xl-025] MVS multi plate (2.4-7.3 mm3/s): clean all the way to 7.3 (196 mm/s);
+      set safe 85% cap at 6.2
+
+      [2026-12-05 16:05 xl-025] Backlit swatch: steps 0.2-1.6 mm pass 55/31/21/16/11/11%; 2 mm face 8%
+      -> 1.2 and 1.6 nearly equal, TD 1.6. Color pending front-lit photo.
+
+      [2026-12-05 16:06 xl-025] Front-lit swatch on white paper, balanced against the paper beside it
+      (raw #1C4E77)'
+    updated_at: 2026-12-05 16:06
+    created_at: 2026-12-02 23:10
+    calibrations:
+      xl-025:
+        preset_name: Sunlu PLA @XL - Cryo
+        base_preset: Sunlu PLA @XL - Reduced Wiping
+        base_source: user
+        status: tuned
+        tuned:
+          temperature: 215
+          first_layer_temperature: 220
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 1.0
+          pressure_advance: 0.045
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 6.2
+          idle_temperature: 70
+        history:
+        - at: 2026-12-02 23:10
+          event: init
+          detail: Bootstrapped from Sunlu PLA @XL - Reduced Wiping (user)
+        - at: 2026-12-03 17:52
+          event: apply
+          detail: 'temperature: 205 -> 215; first_layer_temperature: 215 -> 220 | Temp tower 205-225C:
+            rock-solid bond everywhere; 215C cleanest overhang/bridge with minimal multicolor ooze'
+        - at: 2026-12-03 21:54
+          event: apply
+          detail: 'extrusion_multiplier: 1.0 -> 1.0 | Ellis 5-chip flow pass (94-106%) on shared cyan+yellow
+            plate: 100% best, kept EM 1.00'
+        - at: 2026-12-04 20:11
+          event: apply
+          detail: 'pressure_advance: 0.1 -> 0.045 | Reversed PA tower (0.12 bottom -> 0.02 top): 0.10-0.12
+            pinched walls & rounded apex at base; crispest corners 0.02-0.06; chose 0.045. Earlier 0.06-0.16
+            tower frayed apex from ~0.10 up.'
+        - at: 2026-12-04 21:06
+          event: apply
+          detail: 'retract_length: 0.8 -> 0.4; retract_speed: None -> 40 | Retract plate (0.2-1.2mm):
+            no stringing in any band; 0.4mm for headroom'
+        - at: 2026-12-05 01:53
+          event: apply
+          detail: 'max_volumetric_speed: 10.0 -> 6.2 | MVS multi plate (2.4-7.3 mm3/s): clean all the
+            way to 7.3 (196 mm/s); set safe 85% cap at 6.2'
+        - at: 2026-12-05 16:05
+          event: apply
+          detail: 'TD: 1.60 mm | Backlit swatch: steps 0.2-1.6 mm pass 55/31/21/16/11/11%; 2 mm face 8%
+            -> 1.2 and 1.6 nearly equal, TD 1.6. Color pending front-lit photo.'
+        - at: 2026-12-05 16:06
+          event: apply
+          detail: 'color_hex: #317AB9 (measured) | Front-lit swatch on white paper, balanced against the
+            paper beside it (raw #1C4E77)'
+  sunlu-pla-yellow:
+    brand: Sunlu
+    material: PLA
+    base_material: PLA
+    color_name: Yellow
+    color_hex: '#FFF564'
+    color_measured: true
+    recommended:
+      nozzle_min_c: 200
+      nozzle_max_c: 220
+      bed_min_c: 35
+      bed_max_c: 60
+    physical:
+      diameter_mm: 1.75
+      density_g_cm3: 1.23
+      cost_per_kg: 11.0
+      spool_weight_g: 162.0
+      abrasive: false
+      drying: 45-50°C for 4-6h
+      transmission_distance_mm: 2.0
+    notes: '[2026-12-03 17:52 xl-025] Temp tower 205-225C: 225C slight bridge sag; 210C spotless bridges,
+      cones & overhangs
+
+      [2026-12-03 22:36 xl-025] Ellis 5-chip flow pass (94-106%) on shared cyan+yellow plate: 94% smoothest
+      (lowest chip in range)
+
+      [2026-12-04 20:11 xl-025] Reversed PA tower (0.12 bottom -> 0.02 top): 0.10-0.12 pinched walls &
+      rounded apex at base; crispest corners 0.02-0.06; chose 0.045. Earlier 0.06-0.16 tower frayed apex
+      from ~0.10 up.
+
+      [2026-12-04 21:06 xl-025] Retract plate (0.2-1.2mm): no stringing in any band; 0.4mm for headroom
+
+      [2026-12-05 01:53 xl-025] MVS multi plate (2.4-7.3 mm3/s): clean all the way to 7.3 (196 mm/s);
+      set safe 85% cap at 6.2
+
+      [2026-12-05 16:05 xl-025] Backlit swatch: steps 0.2-1.6 mm pass 95/71/58/50/39/32%; 2 mm face still
+      passes ~33% (glows) -> TD 2.0 is a floor, true TD well above. Color pending front-lit photo.
+
+      [2026-12-05 16:06 xl-025] Front-lit swatch on white paper, balanced against the paper beside it
+      (raw #BEA841; red channel clipped, true color may be slightly less bright)'
+    updated_at: 2026-12-05 16:06
+    created_at: 2026-12-02 23:10
+    calibrations:
+      xl-025:
+        preset_name: Sunlu PLA Yellow @XL - Cryo
+        base_preset: Sunlu PLA @XL - Reduced Wiping
+        base_source: user
+        status: tuned
+        tuned:
+          temperature: 210
+          first_layer_temperature: 220
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.94
+          pressure_advance: 0.045
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 6.2
+          idle_temperature: 70
+        history:
+        - at: 2026-12-02 23:10
+          event: init
+          detail: Bootstrapped from Sunlu PLA @XL - Reduced Wiping (user)
+        - at: 2026-12-03 17:52
+          event: apply
+          detail: 'temperature: 205 -> 210; first_layer_temperature: 215 -> 220 | Temp tower 205-225C:
+            225C slight bridge sag; 210C spotless bridges, cones & overhangs'
+        - at: 2026-12-03 22:36
+          event: apply
+          detail: 'extrusion_multiplier: 1.0 -> 0.94 | Ellis 5-chip flow pass (94-106%) on shared cyan+yellow
+            plate: 94% smoothest (lowest chip in range)'
+        - at: 2026-12-04 20:11
+          event: apply
+          detail: 'pressure_advance: 0.1 -> 0.045 | Reversed PA tower (0.12 bottom -> 0.02 top): 0.10-0.12
+            pinched walls & rounded apex at base; crispest corners 0.02-0.06; chose 0.045. Earlier 0.06-0.16
+            tower frayed apex from ~0.10 up.'
+        - at: 2026-12-04 21:06
+          event: apply
+          detail: 'retract_length: 0.8 -> 0.4; retract_speed: None -> 40 | Retract plate (0.2-1.2mm):
+            no stringing in any band; 0.4mm for headroom'
+        - at: 2026-12-05 01:53
+          event: apply
+          detail: 'max_volumetric_speed: 10.0 -> 6.2 | MVS multi plate (2.4-7.3 mm3/s): clean all the
+            way to 7.3 (196 mm/s); set safe 85% cap at 6.2'
+        - at: 2026-12-05 16:05
+          event: apply
+          detail: 'TD: 2.00 mm | Backlit swatch: steps 0.2-1.6 mm pass 95/71/58/50/39/32%; 2 mm face still
+            passes ~33% (glows) -> TD 2.0 is a floor, true TD well above. Color pending front-lit photo.'
+        - at: 2026-12-05 16:06
+          event: apply
+          detail: 'color_hex: #FFF564 (measured) | Front-lit swatch on white paper, balanced against the
+            paper beside it (raw #BEA841; red channel clipped, true color may be slightly less bright)'
+  overture-pla-white:
+    brand: Overture
+    material: PLA
+    base_material: PLA
+    color_name: White
+    color_hex: '#F4F4EC'
+    color_measured: true
+    recommended:
+      nozzle_min_c: 190
+      nozzle_max_c: 220
+      bed_min_c: 35
+      bed_max_c: 60
+    physical:
+      diameter_mm: 1.75
+      density_g_cm3: 1.24
+      cost_per_kg: 14.0
+      spool_weight_g: 0.0
+      abrasive: false
+      drying: 45-50°C for 4-6h
+      transmission_distance_mm: 2.0
+    notes: '[2026-12-03 23:34 indx] Temp tower 190-220C on HF0.4: bridges, cones, wings even on all floors;
+      wisps at 195-200C; 205-220 clean; chose 210C for margin (white yellows when hot)
+
+      [2026-12-04 00:01 indx] Ellis 5-chip flow pass (94-106%) on HF0.4: chose 0.98 (between 97 and 100%
+      chips)
+
+      [2026-12-04 20:11 indx] PA tower (0.005-0.055) on HF0.4: bands 0.005-0.010 rough/bulged below ~11
+      mm; corners even above; chose 0.030
+
+      [2026-12-04 21:06 indx] Retract tower (0.2-1.4mm) on HF0.4: no stringing in any band; 0.4mm for
+      headroom (was 2.0)
+
+      [2026-12-05 01:53 indx] MVS tower (8-26 mm3/s): glossy and intact through 26; raised lines near
+      17 and 28 mm, surface unchanged; set 18 (matches Elegoo INDX)
+
+      [2026-12-05 02:10 indx] Swatch: light passes all steps through 1.6 mm, 2.0 mm face near-opaque (faint
+      shadows only) -> TD 2.0. Color sampled from solid face under indoor light (#CECEC7 raw, underexposed),
+      normalized keeping warm tint -> #F4F4EC
+
+      [2026-12-05 16:07 xl-025] Color carried over from the INDX swatch (same spool)
+
+      [2026-12-05 17:41 xl-025] 2026-12-05 XL temp tower 220-190: bridges/overhangs clean on all floors,
+      faint wisps spread evenly (retraction); picked 210 to match INDX
+
+      [2026-12-05 18:39 xl-025] 2026-12-05 XL flow coarse: 100 chip (0.98) smoothest
+
+      [2026-12-05 20:57 xl-025] 2026-12-05 XL PA tower 0.02-0.16: gaps/wobble on corners from band 6 (0.12)
+      up; bands 1-5 clean; picked 0.06
+
+      [2026-12-06 14:35 xl-025] 2026-12-06 XL retract tower 0.2-1.4: no strings at any band; picked 0.4
+      for margin (matches INDX + Sunlu XL)
+
+      [2026-12-06 15:21 xl-025] 2026-12-06 XL MVS tower 2.6-9.8: clean through top band; 9.8*0.85=8.3'
+    updated_at: 2026-12-06 15:21
+    created_at: 2026-12-03 22:00
+    calibrations:
+      indx:
+        preset_name: Overture PLA White - INDX
+        base_preset: Overture PLA - INDX
+        base_source: user
+        status: tuned
+        tuned:
+          temperature: 210
+          first_layer_temperature: 215
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.98
+          pressure_advance: 0.03
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 18.0
+          idle_temperature: null
+        history:
+        - at: 2026-12-03 22:00
+          event: init
+          detail: Bootstrapped from Overture PLA - INDX (user)
+        - at: 2026-12-03 23:34
+          event: apply
+          detail: 'temperature: 207 -> 210; first_layer_temperature: 217 -> 215 | Temp tower 190-220C
+            on HF0.4: bridges, cones, wings even on all floors; wisps at 195-200C; 205-220 clean; chose
+            210C for margin (white yellows when hot)'
+        - at: 2026-12-04 00:01
+          event: apply
+          detail: 'extrusion_multiplier: 1.0 -> 0.98 | Ellis 5-chip flow pass (94-106%) on HF0.4: chose
+            0.98 (between 97 and 100% chips)'
+        - at: 2026-12-04 20:11
+          event: apply
+          detail: 'pressure_advance: 0.027 -> 0.03 | PA tower (0.005-0.055) on HF0.4: bands 0.005-0.010
+            rough/bulged below ~11 mm; corners even above; chose 0.030'
+        - at: 2026-12-04 21:06
+          event: apply
+          detail: 'retract_length: 2.0 -> 0.4; retract_speed: None -> 40 | Retract tower (0.2-1.4mm) on
+            HF0.4: no stringing in any band; 0.4mm for headroom (was 2.0)'
+        - at: 2026-12-05 01:53
+          event: apply
+          detail: 'max_volumetric_speed: 17.0 -> 18.0 | MVS tower (8-26 mm3/s): glossy and intact through
+            26; raised lines near 17 and 28 mm, surface unchanged; set 18 (matches Elegoo INDX)'
+        - at: 2026-12-05 02:10
+          event: apply
+          detail: 'color_hex: #F4F4EC (measured); TD: 2.00 mm | Swatch: light passes all steps through
+            1.6 mm, 2.0 mm face near-opaque (faint shadows only) -> TD 2.0. Color sampled from solid face
+            under indoor light (#CECEC7 raw, underexposed), normalized keeping warm tint -> #F4F4EC'
+      xl-025:
+        preset_name: Overture PLA White @XL - Cryo
+        base_preset: Overture PLA @ XL - Cryo
+        base_source: user
+        status: tuned
+        tuned:
+          temperature: 210
+          first_layer_temperature: 215
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.98
+          pressure_advance: 0.06
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 8.3
+          idle_temperature: 70
+        history:
+        - at: 2026-12-05 16:07
+          event: init
+          detail: Bootstrapped from Overture PLA @ XL - Cryo (user)
+        - at: 2026-12-05 16:07
+          event: apply
+          detail: 'color_hex: #F4F4EC (measured) | Color carried over from the INDX swatch (same spool)'
+        - at: 2026-12-05 17:41
+          event: apply
+          detail: 'temperature: 205 -> 210; first_layer_temperature: 215 -> 215 | 2026-12-05 XL temp tower
+            220-190: bridges/overhangs clean on all floors, faint wisps spread evenly (retraction); picked
+            210 to match INDX'
+        - at: 2026-12-05 18:39
+          event: apply
+          detail: 'extrusion_multiplier: 0.98 -> 0.98 | 2026-12-05 XL flow coarse: 100 chip (0.98) smoothest'
+        - at: 2026-12-05 20:57
+          event: apply
+          detail: 'pressure_advance: 0.12 -> 0.06 | 2026-12-05 XL PA tower 0.02-0.16: gaps/wobble on corners
+            from band 6 (0.12) up; bands 1-5 clean; picked 0.06'
+        - at: 2026-12-06 14:35
+          event: apply
+          detail: 'retract_length: 0.8 -> 0.4; retract_speed: None -> 40 | 2026-12-06 XL retract tower
+            0.2-1.4: no strings at any band; picked 0.4 for margin (matches INDX + Sunlu XL)'
+        - at: 2026-12-06 15:21
+          event: apply
+          detail: 'max_volumetric_speed: 10.0 -> 8.3 | 2026-12-06 XL MVS tower 2.6-9.8: clean through
+            top band; 9.8*0.85=8.3'
+  sunlu-pla-magenta:
+    brand: Sunlu
+    material: PLA
+    base_material: PLA
+    color_name: Magenta
+    color_hex: '#C54A76'
+    color_measured: true
+    recommended:
+      nozzle_min_c: 200
+      nozzle_max_c: 220
+      bed_min_c: 35
+      bed_max_c: 60
+    physical:
+      diameter_mm: 1.75
+      density_g_cm3: 1.23
+      cost_per_kg: 11.0
+      spool_weight_g: 162.0
+      abrasive: false
+      drying: 45-50°C for 4-6h
+      transmission_distance_mm: 2.0
+    notes: 'Same Sunlu PLA line as Cyan/Yellow; tuned values copied from Cyan at the user''s request
+
+      [2026-12-05 01:54 xl-025] Copied Cyan''s tuned values (same Sunlu PLA line), at the user''s request;
+      not tested on this spool
+
+      [2026-12-05 16:05 xl-025] Backlit swatch: steps 0.2-1.6 mm pass 56/29/19/17/14/13%; 2 mm face 8-10%
+      (glows red) -> TD 2.0 or more. Color pending front-lit photo.
+
+      [2026-12-05 16:06 xl-025] Front-lit swatch on white paper, balanced against the paper beside it
+      (raw #87304E). Print values copied from Cyan.'
+    updated_at: 2026-12-05 16:06
+    created_at: 2026-12-05 01:54
+    calibrations:
+      xl-025:
+        preset_name: Sunlu PLA Magenta @XL - Cryo
+        base_preset: Sunlu PLA @XL - Reduced Wiping
+        base_source: user
+        status: tuned
+        tuned:
+          temperature: 215
+          first_layer_temperature: 220
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 1.0
+          pressure_advance: 0.045
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 6.2
+          idle_temperature: 70
+        history:
+        - at: 2026-12-05 01:54
+          event: init
+          detail: Bootstrapped from Sunlu PLA @XL - Reduced Wiping (user)
+        - at: 2026-12-05 01:54
+          event: apply
+          detail: 'temperature: 205 -> 215; first_layer_temperature: 215 -> 220; extrusion_multiplier:
+            1.0 -> 1.0; pressure_advance: 0.1 -> 0.045; retract_length: 0.8 -> 0.4; retract_speed: None
+            -> 40; max_volumetric_speed: 10.0 -> 6.2 | Copied Cyan''s tuned values (same Sunlu PLA line),
+            at the user''s request; not tested on this spool'
+        - at: 2026-12-05 16:05
+          event: apply
+          detail: 'TD: 2.00 mm | Backlit swatch: steps 0.2-1.6 mm pass 56/29/19/17/14/13%; 2 mm face 8-10%
+            (glows red) -> TD 2.0 or more. Color pending front-lit photo.'
+        - at: 2026-12-05 16:06
+          event: apply
+          detail: 'color_hex: #C54A76 (measured) | Front-lit swatch on white paper, balanced against the
+            paper beside it (raw #87304E). Print values copied from Cyan.'
+  elegoo-pla-blue:
+    brand: Elegoo
+    material: PLA
+    base_material: PLA
+    color_name: Blue
+    color_hex: '#2F56A2'
+    color_measured: true
+    recommended:
+      nozzle_min_c: 195
+      nozzle_max_c: 225
+      bed_min_c: 35
+      bed_max_c: 60
+    physical:
+      diameter_mm: 1.75
+      density_g_cm3: 1.24
+      cost_per_kg: 12.49
+      spool_weight_g: 0.0
+      abrasive: false
+      drying: 45-50°C for 4-6h
+      transmission_distance_mm: 1.6
+    notes: 'Same Elegoo PLA line as Black; tuned values copied from Black (INDX) at the user''s request;
+      color pending swatch
+
+      [2026-12-05 02:12 indx] Copied Elegoo Black''s tuned INDX values (same Elegoo PLA line), at the
+      user''s request; not tested on this spool
+
+      [2026-12-05 02:12 indx] Placeholder blue until the swatch is photographed (not measured)
+
+      [2026-12-05 13:08 indx] Swatch: solid face on white paper, balanced against the paper beside it
+      -> #2F56A2 (raw #22417E). Backlit steps: 0.2-1.2 mm pass light (83/48/30/20/10%), 1.6 mm ~ body
+      (6% vs 5%) -> TD 1.6. Print values copied from Elegoo Black (INDX).'
+    updated_at: 2026-12-05 13:08
+    created_at: 2026-12-05 02:12
+    calibrations:
+      indx:
+        preset_name: Elegoo PLA Blue - INDX
+        base_preset: Elegoo PLA - INDX
+        base_source: user
+        status: tuned
+        tuned:
+          temperature: 215
+          first_layer_temperature: 220
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.98
+          pressure_advance: 0.028
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 18.0
+          idle_temperature: null
+        history:
+        - at: 2026-12-05 02:12
+          event: init
+          detail: Bootstrapped from Elegoo PLA - INDX (user)
+        - at: 2026-12-05 02:12
+          event: apply
+          detail: 'temperature: 215 -> 215; first_layer_temperature: 225 -> 220; bed_temperature: 35 ->
+            35; first_layer_bed_temperature: 35 -> 35; extrusion_multiplier: 0.98 -> 0.98; pressure_advance:
+            0.028 -> 0.028; retract_length: 0.4 -> 0.4; retract_speed: None -> 40; max_volumetric_speed:
+            18.0 -> 18.0 | Copied Elegoo Black''s tuned INDX values (same Elegoo PLA line), at the user''s
+            request; not tested on this spool'
+        - at: 2026-12-05 02:12
+          event: apply
+          detail: 'color_hex: #1F5FB4 (measured) | Placeholder blue until the swatch is photographed (not
+            measured)'
+        - at: 2026-12-05 13:08
+          event: apply
+          detail: 'color_hex: #2F56A2 (measured); TD: 1.60 mm | Swatch: solid face on white paper, balanced
+            against the paper beside it -> #2F56A2 (raw #22417E). Backlit steps: 0.2-1.2 mm pass light
+            (83/48/30/20/10%), 1.6 mm ~ body (6% vs 5%) -> TD 1.6. Print values copied from Elegoo Black
+            (INDX).'
+  overture-pla-beige:
+    brand: Overture
+    material: PLA
+    base_material: PLA
+    color_name: Beige
+    color_hex: '#E5C7B1'
+    color_measured: true
+    recommended:
+      nozzle_min_c: 190
+      nozzle_max_c: 220
+      bed_min_c: 35
+      bed_max_c: 60
+    physical:
+      diameter_mm: 1.75
+      density_g_cm3: 1.24
+      cost_per_kg: 17.99
+      spool_weight_g: 0.0
+      abrasive: false
+      drying: 45-50°C for 4-6h
+      transmission_distance_mm: 1.2
+    notes: 'Registered from swatch photos (2026-12-05); print settings are the shared Overture PLA - INDX
+      preset, not calibrated on this spool
+
+      [2026-12-05 13:10 indx] Swatch on white paper, balanced against adjacent paper (raw #A99282). Backlit:
+      0.2/0.4/0.6/0.8 mm pass 53/27/19/15%, 1.2 mm ~ 2 mm face (12% vs 11%, faint glow) -> TD 1.2
+
+      [2026-12-05 13:11 indx] Copied Overture White''s tuned INDX values (same Overture PLA line), at
+      the user''s request; not tested on this spool'
+    updated_at: 2026-12-05 13:11
+    created_at: 2026-12-05 13:10
+    calibrations:
+      indx:
+        preset_name: Overture PLA Beige - INDX
+        base_preset: Overture PLA - INDX
+        base_source: user
+        status: tuned
+        tuned:
+          temperature: 210
+          first_layer_temperature: 215
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.98
+          pressure_advance: 0.03
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 18.0
+          idle_temperature: null
+        history:
+        - at: 2026-12-05 13:10
+          event: init
+          detail: Bootstrapped from Overture PLA - INDX (user)
+        - at: 2026-12-05 13:10
+          event: apply
+          detail: 'color_hex: #E5C7B1 (measured); TD: 1.20 mm | Swatch on white paper, balanced against
+            adjacent paper (raw #A99282). Backlit: 0.2/0.4/0.6/0.8 mm pass 53/27/19/15%, 1.2 mm ~ 2 mm
+            face (12% vs 11%, faint glow) -> TD 1.2'
+        - at: 2026-12-05 13:11
+          event: apply
+          detail: 'temperature: 207 -> 210; first_layer_temperature: 217 -> 215; bed_temperature: 35 ->
+            35; first_layer_bed_temperature: 35 -> 35; extrusion_multiplier: 1.0 -> 0.98; pressure_advance:
+            0.027 -> 0.03; retract_length: 2.0 -> 0.4; retract_speed: None -> 40; max_volumetric_speed:
+            17.0 -> 18.0 | Copied Overture White''s tuned INDX values (same Overture PLA line), at the
+            user''s request; not tested on this spool'
+        - at: 2026-12-05 13:11
+          event: apply
+          detail: update
+  overture-pla-orange:
+    brand: Overture
+    material: PLA
+    base_material: PLA
+    color_name: Orange
+    color_hex: '#FF9634'
+    color_measured: true
+    recommended:
+      nozzle_min_c: 190
+      nozzle_max_c: 220
+      bed_min_c: 35
+      bed_max_c: 60
+    physical:
+      diameter_mm: 1.75
+      density_g_cm3: 1.24
+      cost_per_kg: 17.99
+      spool_weight_g: 0.0
+      abrasive: false
+      drying: 45-50°C for 4-6h
+      transmission_distance_mm: 2.0
+    notes: 'Registered from swatch photos (2026-12-05); print settings are the shared Overture PLA - INDX
+      preset, not calibrated on this spool
+
+      [2026-12-05 13:10 indx] Swatch on white paper, balanced against adjacent paper (raw #C36721; red
+      channel clipped, true color may be slightly less red). Backlit: steps 55/45/34/25/20/14%, 2 mm face
+      still glows red (10%) -> TD 2.0 or more
+
+      [2026-12-05 13:11 indx] Copied Overture White''s tuned INDX values (same Overture PLA line), at
+      the user''s request; not tested on this spool'
+    updated_at: 2026-12-05 13:11
+    created_at: 2026-12-05 13:10
+    calibrations:
+      indx:
+        preset_name: Overture PLA Orange - INDX
+        base_preset: Overture PLA - INDX
+        base_source: user
+        status: tuned
+        tuned:
+          temperature: 210
+          first_layer_temperature: 215
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.98
+          pressure_advance: 0.03
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 18.0
+          idle_temperature: null
+        history:
+        - at: 2026-12-05 13:10
+          event: init
+          detail: Bootstrapped from Overture PLA - INDX (user)
+        - at: 2026-12-05 13:10
+          event: apply
+          detail: 'color_hex: #FF9634 (measured); TD: 2.00 mm | Swatch on white paper, balanced against
+            adjacent paper (raw #C36721; red channel clipped, true color may be slightly less red). Backlit:
+            steps 55/45/34/25/20/14%, 2 mm face still glows red (10%) -> TD 2.0 or more'
+        - at: 2026-12-05 13:11
+          event: apply
+          detail: 'temperature: 207 -> 210; first_layer_temperature: 217 -> 215; bed_temperature: 35 ->
+            35; first_layer_bed_temperature: 35 -> 35; extrusion_multiplier: 1.0 -> 0.98; pressure_advance:
+            0.027 -> 0.03; retract_length: 2.0 -> 0.4; retract_speed: None -> 40; max_volumetric_speed:
+            17.0 -> 18.0 | Copied Overture White''s tuned INDX values (same Overture PLA line), at the
+            user''s request; not tested on this spool'
+        - at: 2026-12-05 13:11
+          event: apply
+          detail: update
+  overture-pla-gray:
+    brand: Overture
+    material: PLA
+    base_material: PLA
+    color_name: Gray
+    color_hex: '#7B8288'
+    color_measured: true
+    recommended:
+      nozzle_min_c: 190
+      nozzle_max_c: 220
+      bed_min_c: 35
+      bed_max_c: 60
+    physical:
+      diameter_mm: 1.75
+      density_g_cm3: 1.24
+      cost_per_kg: 17.99
+      spool_weight_g: 0.0
+      abrasive: false
+      drying: 45-50°C for 4-6h
+      transmission_distance_mm: 0.6
+    notes: 'Registered from swatch photos (2026-12-05); print settings are the shared Overture PLA - INDX
+      preset, not calibrated on this spool
+
+      [2026-12-05 13:10 indx] Swatch on white paper, balanced against adjacent paper (raw #585D62). Backlit:
+      0.2 mm 40%, 0.4 mm 10%, 0.6 mm ~ 2 mm face (4.5% vs 3.4%) -> TD 0.6
+
+      [2026-12-05 13:11 indx] Copied Overture White''s tuned INDX values (same Overture PLA line), at
+      the user''s request; not tested on this spool'
+    updated_at: 2026-12-05 13:11
+    created_at: 2026-12-05 13:10
+    calibrations:
+      indx:
+        preset_name: Overture PLA Gray - INDX
+        base_preset: Overture PLA - INDX
+        base_source: user
+        status: tuned
+        tuned:
+          temperature: 210
+          first_layer_temperature: 215
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.98
+          pressure_advance: 0.03
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 18.0
+          idle_temperature: null
+        history:
+        - at: 2026-12-05 13:10
+          event: init
+          detail: Bootstrapped from Overture PLA - INDX (user)
+        - at: 2026-12-05 13:10
+          event: apply
+          detail: 'color_hex: #7B8288 (measured); TD: 0.60 mm | Swatch on white paper, balanced against
+            adjacent paper (raw #585D62). Backlit: 0.2 mm 40%, 0.4 mm 10%, 0.6 mm ~ 2 mm face (4.5% vs
+            3.4%) -> TD 0.6'
+        - at: 2026-12-05 13:11
+          event: apply
+          detail: 'temperature: 207 -> 210; first_layer_temperature: 217 -> 215; bed_temperature: 35 ->
+            35; first_layer_bed_temperature: 35 -> 35; extrusion_multiplier: 1.0 -> 0.98; pressure_advance:
+            0.027 -> 0.03; retract_length: 2.0 -> 0.4; retract_speed: None -> 40; max_volumetric_speed:
+            17.0 -> 18.0 | Copied Overture White''s tuned INDX values (same Overture PLA line), at the
+            user''s request; not tested on this spool'
+        - at: 2026-12-05 13:11
+          event: apply
+          detail: update
+  overture-pla-burgundy:
+    brand: Overture
+    material: PLA
+    base_material: PLA
+    color_name: Burgundy
+    color_hex: '#5C282E'
+    color_measured: true
+    recommended:
+      nozzle_min_c: 190
+      nozzle_max_c: 220
+      bed_min_c: 35
+      bed_max_c: 60
+    physical:
+      diameter_mm: 1.75
+      density_g_cm3: 1.24
+      cost_per_kg: 17.99
+      spool_weight_g: 0.0
+      abrasive: false
+      drying: 45-50°C for 4-6h
+      transmission_distance_mm: 1.2
+    notes: 'Registered from swatch photos (2026-12-05); print settings are the shared Overture PLA - INDX
+      preset, not calibrated on this spool
+
+      [2026-12-05 13:10 indx] Swatch on white paper, balanced against adjacent paper (raw #39161A). Backlit:
+      0.2/0.4/0.6/0.8 mm pass 21/10/6/5% (pink), 1.2 mm ~ 2 mm face (4% vs 3%) -> TD 1.2
+
+      [2026-12-05 13:11 indx] Copied Overture White''s tuned INDX values (same Overture PLA line), at
+      the user''s request; not tested on this spool'
+    updated_at: 2026-12-05 13:11
+    created_at: 2026-12-05 13:10
+    calibrations:
+      indx:
+        preset_name: Overture PLA Burgundy - INDX
+        base_preset: Overture PLA - INDX
+        base_source: user
+        status: tuned
+        tuned:
+          temperature: 210
+          first_layer_temperature: 215
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.98
+          pressure_advance: 0.03
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 18.0
+          idle_temperature: null
+        history:
+        - at: 2026-12-05 13:10
+          event: init
+          detail: Bootstrapped from Overture PLA - INDX (user)
+        - at: 2026-12-05 13:10
+          event: apply
+          detail: 'color_hex: #5C282E (measured); TD: 1.20 mm | Swatch on white paper, balanced against
+            adjacent paper (raw #39161A). Backlit: 0.2/0.4/0.6/0.8 mm pass 21/10/6/5% (pink), 1.2 mm ~
+            2 mm face (4% vs 3%) -> TD 1.2'
+        - at: 2026-12-05 13:11
+          event: apply
+          detail: 'temperature: 207 -> 210; first_layer_temperature: 217 -> 215; bed_temperature: 35 ->
+            35; first_layer_bed_temperature: 35 -> 35; extrusion_multiplier: 1.0 -> 0.98; pressure_advance:
+            0.027 -> 0.03; retract_length: 2.0 -> 0.4; retract_speed: None -> 40; max_volumetric_speed:
+            17.0 -> 18.0 | Copied Overture White''s tuned INDX values (same Overture PLA line), at the
+            user''s request; not tested on this spool'
+        - at: 2026-12-05 13:11
+          event: apply
+          detail: update

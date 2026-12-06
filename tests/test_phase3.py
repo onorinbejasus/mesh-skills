@@ -141,7 +141,8 @@ class TestPhase3GojoService(unittest.TestCase):
         self.assertIn("torch.bfloat16", src)
         self.assertIn("def detect_batch", src)
         self.assertIn("get_image_embeddings", src)
-        self.assertIn("self._lock", src)
+        self.assertIn("threading.Lock()", src)
+        self.assertIn("with gpu_lock:", src)
         self.assertIn("cpu_fallback", src)
 
 

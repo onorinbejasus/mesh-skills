@@ -1239,6 +1239,239 @@ def cmd_add_supports(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_halftone(a: argparse.Namespace) -> int:
+    """Create a cyclic-tool PrusaSlicer 3MF and halftone-modulated multi-color G-code (Reiner 2014
+    + RGB->CMYKW / N-spool optical mixing) for Prusa XL 5T or CORE One+ INDX 8T.
+    Never uploads G-code or starts any printer — open the output .gcode in PrusaSlicer G-code Viewer."""
+    from indx import halftone as HT
+
+    out_dir = Path(a.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    inv_path = ROOT / "config" / "printers" / f"{a.printer}.yaml"
+    if not inv_path.exists():
+        raise SystemExit(f"printer inventory not found: {inv_path}")
+    inv, loaded_slots = load_inventory(inv_path)
+    cfg = printer_config(inv)
+    bw, bd = _bed_size(cfg)
+    bed_center = (bw / 2.0, bd / 2.0)
+
+    is_xl025 = a.printer.startswith("xl")
+    lh = a.layer_height if a.layer_height is not None else (0.08 if is_xl025 else 0.12)
+    flh = a.first_layer_height if a.first_layer_height is not None else max(lh, 0.12)
+
+    # Resolve active tool slots & spool colors
+    if a.slots:
+        wanted = [int(x) for x in a.slots.split(",") if x.strip()]
+        slot_by_id = {s.slot: s for s in loaded_slots}
+        active_slots = [slot_by_id[i] for i in wanted if i in slot_by_id]
+    else:
+        active_slots = loaded_slots
+    slot_ids = [s.slot for s in active_slots]
+    if a.colors:
+        palette_hex = [c.strip() for c in a.colors.split(",") if c.strip()]
+        if len(palette_hex) != len(slot_ids):
+            slot_ids = list(range(1, len(palette_hex) + 1))
+    else:
+        palette_hex = [s.color for s in active_slots]
+
+    # Update filament display colours in 3MF config so PrusaSlicer G-code Viewer renders true colors
+    if "extruder_colour" in cfg:
+        ex_cols = cfg["extruder_colour"].split(";")
+        for sid, hx in zip(slot_ids, palette_hex):
+            if 1 <= sid <= len(ex_cols):
+                ex_cols[sid - 1] = hx
+        cfg["extruder_colour"] = ";".join(ex_cols)
+
+    # Configure PrusaSlicer for clean ASCII per-layer cyclic halftone slicing
+    cfg["binary_gcode"] = "0"
+    cfg["layer_height"] = f"{lh:g}"
+    cfg["first_layer_height"] = f"{flh:g}"
+    cfg["wipe_tower"] = "0"
+    cfg["external_perimeters_first"] = "0"
+    if "enable_arc_fitting" in cfg:
+        cfg["enable_arc_fitting"] = "disabled"
+    if "arc_fitting" in cfg:
+        cfg["arc_fitting"] = "disabled"
+    if a.vase or a.vase_shape:
+        # Hollow open-top vase with multi-perimeter wall so inner perimeters prime each tool cleanly
+        cfg["fill_density"] = "0%"
+        cfg["top_solid_layers"] = "0"
+        cfg["bottom_solid_layers"] = str(max(6, int(round(1.0 / max(lh, 0.05)))))
+        cfg["perimeters"] = str(a.perimeters)
+        if "ensure_vertical_shell_thickness" in cfg:
+            cfg["ensure_vertical_shell_thickness"] = "disabled"
+        cfg["seam_position"] = "rear"
+
+    # Build or load mesh
+    face_rgb_srgb = None
+    if a.vase_shape:
+        a.vase = True
+        mesh = HT.make_vase_mesh(shape=a.vase_shape, height_mm=a.height or 160.0,
+                                 diameter_mm=a.vase_diameter)
+        name = f"halftone-{a.vase_shape}-{a.printer}"
+        has_mesh_tex = False
+    elif a.swatch or not a.model:
+        mesh = HT.make_swatch_mesh(diameter_mm=a.swatch_diameter, height_mm=a.height or 30.0)
+        name = f"halftone-swatch-{a.printer}"
+        has_mesh_tex = False
+    else:
+        src = Path(a.model)
+        if not src.exists():
+            raise SystemExit(f"model not found: {src}")
+        if a.image:
+            # 2D image mapping: load raw geometry directly without unnecessary texture subdivision
+            loaded = trimesh.load(str(src), force="mesh")
+            mesh = loaded if isinstance(loaded, trimesh.Trimesh) else loaded.dump(concatenate=True)
+            if not a.z_up:
+                mesh.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
+            if a.height:
+                mesh.apply_scale(a.height / max(float(mesh.extents[2]), 1e-6))
+            lo, hi = mesh.bounds
+            mesh.apply_translation([-(lo[0] + hi[0]) / 2.0, -(lo[1] + hi[1]) / 2.0, -lo[2]])
+            has_mesh_tex = False
+        else:
+            mesh, face_rgb_lin, _ = C.load_model(str(src), height_mm=a.height or 80.0, y_up=not a.z_up, max_edge_mm=None)
+            face_rgb_srgb = HT.linear_to_srgb(face_rgb_lin)
+            has_mesh_tex = True
+        name = f"{slug(src.stem)}-halftone-{a.printer}"
+
+    # Resolve image / texture sampler
+    image_path = Path(a.image) if a.image else None
+    if image_path is None and not has_mesh_tex:
+        image_path = HT.make_test_gradient_image(out_dir / "calibration_chart.png")
+
+    z_max = float(mesh.bounds[1, 2] - mesh.bounds[0, 2])
+    spec = HT.HalftoneSpec(
+        mode=a.mode,
+        screen=a.screen,
+        step_mm=a.step,
+        pitch_mm=a.pitch if a.pitch is not None else (1.25 if is_xl025 else 1.8),
+        columns=a.columns,
+        max_cell_colors=a.max_cell_colors,
+        recess_mm=a.recess if a.recess is not None else (0.42 if is_xl025 else 0.58),
+        protrude_mm=a.protrude,
+        softness=a.softness,
+        proud_flow=a.proud_flow,
+        recess_flow=a.recess_flow,
+        skip_first_mm=max(flh + 0.02, 0.22),
+    )
+    sep = HT.PaletteSeparator(palette_hex, mode=spec.mode, max_colors=spec.max_cell_colors)
+
+    # Write cyclic-layer 3MF (PrusaSlicer native custom_gcode_per_print_z.xml)
+    base_3mf = out_dir / f"{name}_base.3mf"
+    cyclic_3mf = out_dir / f"{name}_cyclic.3mf"
+    face_slots = np.full(len(mesh.faces), slot_ids[0], dtype=np.int32)
+    write_painted_3mf(base_3mf, mesh.vertices, mesh.faces, face_slots, name=name,
+                      base_extruder=slot_ids[0], bed_center=bed_center, config=cfg)
+    HT.inject_cyclic_toolchanges_into_3mf(base_3mf, cyclic_3mf, z_max=z_max,
+                                          layer_height=lh, first_layer_height=flh,
+                                          slots=slot_ids, colors=palette_hex)
+    base_3mf.unlink(missing_ok=True)
+
+    # Render optical gamut & halftone simulation preview when using a 2D image
+    prev_info = {}
+    if image_path is not None:
+        ext_r = max(float(mesh.extents[0]), float(mesh.extents[1])) * 0.5
+        prev_info = HT.render_halftone_preview(
+            image_path, sep, spec, out_dir / f"{name}_preview.png",
+            circumference_mm=(2.0 * np.pi * ext_r) / max(a.repeat, 0.1), height_mm=z_max, layer_height=lh,
+            contrast=a.contrast, saturation=a.saturation, sharpen=a.sharpen, repeat=a.repeat,
+            gamma=a.gamma, white_balance=a.white_balance, smooth=a.smooth, z_pad_frac=a.z_pad,
+            frame_back=a.frame_back, frame_arc_deg=a.frame_arc,
+        )
+
+    raw_gcode = out_dir / f"{name}_raw.gcode"
+    out_gcode = out_dir / f"{name}.gcode"
+    proc_info = {}
+    stats = {}
+    if not a.no_slice:
+        print(f"Slicing cyclic-layer 3MF with PrusaSlicer ({a.printer}, {lh:g} mm layers, {len(slot_ids)} tools; nothing is sent to the printer)...")
+        r = subprocess.run([str(PRUSASLICER), "--export-gcode", "--output", str(raw_gcode), str(cyclic_3mf)],
+                           capture_output=True, text=True)
+        if r.returncode != 0 or not raw_gcode.exists():
+            raise SystemExit("PrusaSlicer slice failed: " + (r.stderr or r.stdout)[-600:])
+
+        ext = HT.scan_gcode_extents(raw_gcode.read_text(errors="ignore").splitlines())
+        if image_path is not None:
+            sampler = HT.ImageSampler(
+                image_path, mapping=a.mapping,
+                center_xy=(ext["cx"], ext["cy"]),
+                z_range=(ext["z_min"], ext["z_max"]),
+                x_range=(ext["x_min"], ext["x_max"]),
+                rot_deg=a.rot, repeat_u=a.repeat,
+                contrast=a.contrast, saturation=a.saturation,
+                sharpen=a.sharpen, z_pad_frac=a.z_pad,
+                gamma=a.gamma, white_balance=a.white_balance,
+                smooth=a.smooth, frame_back=a.frame_back,
+                frame_arc_deg=a.frame_arc,
+                circumference_mm=float(ext.get("ref_circ_mm", 0.0)),
+            )
+        else:
+            sampler = HT.MeshTextureSampler(mesh, face_rgb_srgb, bed_center=(ext["cx"], ext["cy"]))
+
+        proc_info = HT.process_gcode(raw_gcode, out_gcode, sampler=sampler, separator=sep, spec=spec)
+        stats = slice_stats(out_gcode)
+        if not a.keep_raw:
+            raw_gcode.unlink(missing_ok=True)
+
+    post_cmd = (
+        f"{sys.executable} {ROOT / 'tools' / 'halftone_postprocess.py'} "
+        f"--image {image_path or 'IMAGE.png'} --printer {a.printer} --mapping {a.mapping} "
+        f"--mode {spec.mode} --screen {spec.screen} --pitch {spec.pitch_mm:g} --recess {spec.recess_mm:g}"
+    )
+    report = {
+        "printer": a.printer,
+        "layer_height_mm": lh,
+        "slots": slot_ids,
+        "palette_hex": palette_hex,
+        "cyclic_3mf": str(cyclic_3mf.resolve()),
+        "halftone_gcode": str(out_gcode.resolve()) if out_gcode.exists() else None,
+        "preview": prev_info.get("preview"),
+        "gamut_rmse_rgb": prev_info.get("gamut_rmse_rgb"),
+        "process": proc_info,
+        "slice": stats,
+        "prusaslicer_post_process_cmd": post_cmd,
+    }
+    (out_dir / "report.json").write_text(json.dumps(report, indent=2))
+    print(f"cyclic 3MF:     {cyclic_3mf}")
+    if out_gcode.exists():
+        print(f"halftone gcode: {out_gcode} ({proc_info.get('loops_modulated', 0)} loops, "
+              f"{proc_info.get('segments_generated', 0):,} segments, tools={proc_info.get('tools_modulated')})")
+        print(f"slice stats:    time {stats.get('print_time')}, {stats.get('total_grams')} g, "
+              f"{stats.get('toolchanges')} tool changes")
+    if prev_info:
+        print(f"preview:        {prev_info['preview']} (gamut RMSE {prev_info['gamut_rmse_rgb']}/255)")
+    print(f"PrusaSlicer GUI post-process hook:\n  {post_cmd}")
+    return 0
+
+
+def cmd_remove_bg(a) -> int:
+    from indx import bgremove as BG
+    results = BG.remove_background(
+        a.images,
+        out=a.out,
+        bg=a.bg,
+        crop=a.crop,
+        pad=a.pad,
+        square=a.square,
+        threshold=a.threshold,
+        save_mask=a.save_mask,
+        image_size=a.image_size,
+        max_send_side=a.max_send_side,
+        batch_size=a.batch_size,
+        host=a.host,
+        device=a.device,
+    )
+    for r in results:
+        ow, oh = r["original_size"]
+        w, h = r["size"]
+        extra = f", mask: {r['mask_output']}" if r["mask_output"] else ""
+        print(f"{Path(r['input']).name} -> {r['output']} "
+              f"({ow}x{oh} -> {w}x{h}, fg {r['fg_coverage_pct']}%, bg={r['background']}, "
+              f"{r['elapsed_s']}s on {r['device']}{extra})")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1422,11 +1655,78 @@ def main() -> int:
                            "0 = object base extruder; 1..N = force dedicated/breakaway spool)")
     asup.add_argument("--no-render", action="store_true", help="skip preview render")
 
+    ht = sub.add_parser("halftone", help="multi-color FDM halftone texture processor (Reiner 2014 + CMYKW/N-spool mixing)")
+    ht.add_argument("model", nargs="?", help="3D model (.glb/.obj/.stl); omit with --swatch to build a calibration cylinder")
+    ht.add_argument("--out", required=True, help="output job directory")
+    ht.add_argument("--printer", default="xl-025", help="printer inventory in config/printers/ (xl-025, indx)")
+    ht.add_argument("--swatch", action="store_true", help="generate a fast calibration cylinder/vase test swatch")
+    ht.add_argument("--swatch-diameter", type=float, default=36.0, help="calibration swatch diameter (mm)")
+    ht.add_argument("--vase-shape", choices=["bottle", "cylinder", "tumbler"], default=None,
+                    help="generate a smooth halftone-optimized vase silhouette (implies --vase)")
+    ht.add_argument("--vase-diameter", type=float, default=None, help="override max outer diameter for --vase-shape (mm)")
+    ht.add_argument("--height", type=float, default=None, help="model/swatch height in mm (default 30 swatch, 160 vase-shape, 80 model)")
+    ht.add_argument("--z-up", action="store_true", help="input model is already Z-up")
+    ht.add_argument("--vase", action="store_true",
+                    help="hollow open-top vase settings (0%% infill, 0 top layers, multi-perimeter wall for tool priming)")
+    ht.add_argument("--perimeters", type=int, default=4, help="perimeter count when --vase is enabled (default 4 for deep recess)")
+    ht.add_argument("--image", help="2D PNG/JPG image to map onto the surface (default: model UV texture, or built-in test chart)")
+    ht.add_argument("--mapping", choices=["cylinder", "planar"], default="cylinder", help="2D image projection mode")
+    ht.add_argument("--rot", type=float, default=0.0, help="cylindrical wrap rotation (deg)")
+    ht.add_argument("--repeat", type=float, default=1.0, help="horizontal image repeat count")
+    ht.add_argument("--contrast", type=float, default=1.0, help="image contrast multiplier for FDM (try 1.10 for portraits)")
+    ht.add_argument("--saturation", type=float, default=1.0, help="image saturation multiplier for FDM (try 1.05 for portraits)")
+    ht.add_argument("--sharpen", type=float, default=0.0, help="unsharp-mask strength (try 0.8 for portraits)")
+    ht.add_argument("--gamma", type=float, default=1.0, help="FDM dot-gain midtone lift (< 1.0 brightens shadows; try 0.68 for photos)")
+    ht.add_argument("--white-balance", action="store_true", help="neutralize cool/warm highlight tint so whites print pure white")
+    ht.add_argument("--smooth", type=float, default=0.0, help="edge-preserving painterly smoothing (try 1.0 for indoor photos)")
+    ht.add_argument("--frame-back", default=None, help="pad single-wrap image onto solid back (#RRGGBB or 'auto') so front stays 1:1")
+    ht.add_argument("--frame-arc", type=float, default=0.0, help="front image arc in degrees for --frame-back (0 = auto 1:1 aspect ratio)")
+    ht.add_argument("--z-pad", type=float, default=0.0, help="vertical margin fraction at bottom & top rim (e.g. 0.06)")
+    ht.add_argument("--slots", help="comma-separated slots to cycle (default: all loaded slots in printer yaml)")
+    ht.add_argument("--colors", help="explicit comma-separated hex palette in tool order (e.g. CMYKW or RYGKW)")
+    ht.add_argument("--mode", choices=["palette", "cmykw"], default="palette",
+                    help="palette = optical linear-RGB simplex mixing for any N spools; cmykw = analytic CMYKW")
+    ht.add_argument("--max-cell-colors", type=int, default=4,
+                    help="max spools mixed per pixel/cell (4 = grain-minimized 3D tetrahedron [default]; 0 = all)")
+    ht.add_argument("--screen", choices=["weave", "wave", "amplitude", "ign", "dither"], default="weave",
+                    help="halftone screen (weave = column-locked non-overlapping knit [default]; wave; amplitude; ign; dither)")
+    ht.add_argument("--layer-height", type=float, default=None, help="layer height in mm (default 0.08 xl-025, 0.12 indx)")
+    ht.add_argument("--first-layer-height", type=float, default=None, help="first layer height in mm (default max(lh, 0.12))")
+    ht.add_argument("--pitch", type=float, default=None, help="halftone cell/wave pitch in mm (default 1.25 xl, 1.8 indx)")
+    ht.add_argument("--columns", type=int, default=0, help="fixed angular column count for --screen weave (0 = auto from circumference/pitch)")
+    ht.add_argument("--recess", type=float, default=None, help="inward recess depth in mm (default 0.42 xl, 0.58 indx)")
+    ht.add_argument("--protrude", type=float, default=0.08, help="outward protrusion in mm when color is ON")
+    ht.add_argument("--softness", type=float, default=0.16, help="transition shoulder softness (0.16 silky weave; 0 = crisp step)")
+    ht.add_argument("--proud-flow", type=float, default=1.06, help="flow multiplier on proud outer ridges (default 1.06)")
+    ht.add_argument("--recess-flow", type=float, default=0.78, help="flow multiplier on buried inner moves (default 0.78)")
+    ht.add_argument("--step", type=float, default=0.30, help="external perimeter subdivision step in mm")
+    ht.add_argument("--no-slice", action="store_true", help="only write cyclic 3MF + preview; skip PrusaSlicer CLI")
+    ht.add_argument("--keep-raw", action="store_true", help="keep the unmodulated raw .gcode alongside the halftone .gcode")
+
+    rb = sub.add_parser("remove-bg", help="remove image background(s) with BEN3 on gojo (for Meshy, textures, general prep)")
+    rb.add_argument("images", nargs="+", help="one or more PNG/JPG/WEBP images")
+    rb.add_argument("--out", help="output file path (single image) or directory (batch); default: <stem>_nobg.png")
+    rb.add_argument("--bg", default=None,
+                    help="solid background color (e.g. 'white', 'black', '#1A1A1A'); omit for transparent RGBA PNG")
+    rb.add_argument("--crop", action="store_true", help="crop tightly around the foreground subject")
+    rb.add_argument("--pad", type=float, default=0.05, help="margin around foreground when --crop is set (default 0.05)")
+    rb.add_argument("--square", action="store_true", help="pad output to a 1:1 square canvas (great for Meshy image-to-3D)")
+    rb.add_argument("--threshold", type=float, default=None,
+                    help="binarize alpha at 0..1 (default: keep BEN3 smooth 8-bit matte)")
+    rb.add_argument("--save-mask", action="store_true", help="also write <stem>_mask.png (8-bit alpha matte)")
+    rb.add_argument("--image-size", type=int, default=1024, help="BEN3 inference size (default 1024)")
+    rb.add_argument("--max-send-side", type=int, default=1536,
+                    help="downscale larger copies sent to gojo; final output still uses full original resolution")
+    rb.add_argument("--batch-size", type=int, default=4, help="BEN3 GPU batch size on gojo (default 4)")
+    rb.add_argument("--host", default="gojo", help="SSH host running serve.py (default gojo)")
+    rb.add_argument("--device", default=None, help="override device on gojo (e.g. xpu:0, cpu)")
+
     a = ap.parse_args()
     return {"settings": cmd_settings, "prepare": cmd_prepare, "inspect": cmd_inspect, "segment": cmd_segment,
             "check": cmd_check, "keep-paint": cmd_keep_paint, "propose": cmd_propose, "cut": cmd_cut,
             "sculpt-panels": cmd_sculpt_panels, "clean-paint": cmd_clean_paint,
-            "mirror-paint": cmd_mirror_paint, "add-supports": cmd_add_supports}[a.cmd](a)
+            "mirror-paint": cmd_mirror_paint, "add-supports": cmd_add_supports,
+            "halftone": cmd_halftone, "remove-bg": cmd_remove_bg}[a.cmd](a)
 
 
 if __name__ == "__main__":

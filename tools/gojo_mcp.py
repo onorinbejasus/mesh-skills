@@ -1,11 +1,12 @@
-"""MCP server: text-prompted segmentation on gojo (Intel Arc Pro B60), for Claude Code.
+"""MCP server: image segmentation & background removal on gojo (Intel Arc Pro B60), for Claude Code.
 
 Tools
-- gojo_status: is gojo reachable, which GPUs/driver, is a segmentation service running.
+- gojo_status: is gojo reachable, which GPUs/driver, is a service running.
 - segment_image: outline named things ("eyebrows", "teeth") in any image (a screenshot, a render, a photo).
+- remove_background: remove image background with PramaLLC/BEN3 (transparent PNG or solid color, optional crop/square).
 - propose_features: run `propose` on a pipeline job (suggested strokes, review image).
 
-Each segmentation call starts the service on gojo through an SSH tunnel and stops it afterwards
+Each GPU call starts the service on gojo through an SSH tunnel and stops it afterwards
 (indx/propose.py Service), so nothing stays running on gojo and the GPU is free between calls.
 Runs over stdio: nothing may print to stdout except the protocol, so tool output goes to stderr.
 """
@@ -25,10 +26,12 @@ sys.path.insert(0, str(ROOT))
 
 from mcp.server.fastmcp import FastMCP, Image  # noqa: E402
 
+from indx import bgremove as BG  # noqa: E402
 from indx import propose as PR  # noqa: E402
 
 mcp = FastMCP("gojo-seg")
 OUT = ROOT / "jobs" / "_segment"
+BG_OUT = ROOT / "jobs" / "_bgremove"
 COLORS = [(255, 0, 255), (0, 200, 255), (255, 140, 0), (60, 220, 60), (255, 40, 40), (140, 90, 255)]
 
 
@@ -99,6 +102,60 @@ def segment_image(image_path: str, prompts: list[str], box_threshold: float = 0.
         det = ", ".join(f"score {b[4]:.2f} box [{', '.join(f'{v:.0f}' for v in b[:4])}]" for b in bl) or "none"
         lines.append(f"- {p}: {len(bl)} detection(s), {cover:.1f}% of image; {det}")
     return ["\n".join(lines), Image(path=str(out))]
+
+
+@mcp.tool()
+def remove_background(
+    image_path: str,
+    output_path: str | None = None,
+    background: str | None = None,
+    crop: bool = False,
+    pad: float = 0.05,
+    square: bool = False,
+    save_mask: bool = False,
+    threshold: float | None = None,
+    image_size: int = 1024,
+) -> list:
+    """Remove the background from an image with PramaLLC/BEN3 on gojo's GPU (Arc Pro B60).
+
+    Use before Meshy image-to-3D / multi-image-to-3D, halftone texture application, or general image prep.
+    image_path: a PNG/JPG/WEBP on this Mac.
+    output_path: optional output path (default: jobs/_bgremove/<stem>_<timestamp>.png).
+    background: solid fill color ('white', 'black', '#1A1A1A'); omit for transparent RGBA PNG.
+    crop: crop tightly around the foreground with `pad` margin (fraction of foreground max side, default 0.05).
+    square: pad to a 1:1 square canvas (great for Meshy image-to-3D).
+    save_mask: also write the 8-bit grayscale alpha mask alongside the output (<stem>_mask.png).
+    threshold: optional 0..1 cutoff to binarize alpha (omit to keep smooth anti-aliased alpha).
+    image_size: BEN3 internal inference size (default 1024).
+    Returns a text summary and the processed image."""
+    src = Path(image_path).expanduser()
+    if output_path:
+        out = Path(output_path).expanduser()
+    else:
+        BG_OUT.mkdir(parents=True, exist_ok=True)
+        out = BG_OUT / f"{src.stem}_{time.strftime('%Y%m%d-%H%M%S')}.png"
+    with contextlib.redirect_stdout(sys.stderr):
+        r = BG.remove_background(
+            src,
+            out=out,
+            bg=background,
+            crop=crop,
+            pad=pad,
+            square=square,
+            threshold=threshold,
+            save_mask=save_mask,
+            image_size=image_size,
+        )[0]
+    ow, oh = r["original_size"]
+    w, h = r["size"]
+    lines = [
+        f"{src.name} ({ow}x{oh} -> {w}x{h} px) in {r['elapsed_s']}s on gojo ({r['device']}, {r['model']})",
+        f"- output: {r['output']}",
+        f"- foreground coverage: {r['fg_coverage_pct']}% (bbox {r['bbox']}), background: {r['background']}",
+    ]
+    if r["mask_output"]:
+        lines.append(f"- mask: {r['mask_output']}")
+    return ["\n".join(lines), Image(path=r["output"])]
 
 
 @mcp.tool()

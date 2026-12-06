@@ -2,7 +2,7 @@
 
 A multi-tool FDM 3D-printing pipeline and agent-skill suite for turning textured or sculpted 3D models (e.g., Meshy GLBs, STLs, OBJs) into ready-to-slice **PrusaSlicer `.3mf` projects** for multi-extruder printers such as the **Prusa CORE One+ INDX (8T)** and **Prusa XL (5T)**.
 
-> **Safety boundary:** A human always reviews, slices, and starts every print in PrusaSlicer. Nothing in this repository ever uploads G-code to or starts a printer.
+> **Safety boundary:** A human always reviews and starts every print. Uploading sliced G-code to a printer's storage (upload-only, `Print-After-Upload: ?0`) is allowed only when the user explicitly gives the okay. Nothing in this repository ever starts a print on any printer.
 
 ---
 
@@ -24,6 +24,14 @@ A multi-tool FDM 3D-printing pipeline and agent-skill suite for turning textured
   - **Full FDM mode (`--auto`):** Combines bed-grounded cross-ribbed (`+`-profile) pillars (`1.6 mm` 4-perimeter walls, flat beveled landing pads), contour-following breakaway fins with perpendicular stabilizer ribs, and `≤ 44°` diagonal X-truss cross-braces + bed tie-bars.
   - **Automatic paint-color matching (default):** Samples the painted triangles each support touches and assigns that exact extruder slot to the support volume (or pass `--slot 0` for base extruder / `--slot N` for a dedicated dissimilar spool like PETG with `--contact dissimilar`).
   - **Layer-matched release (`--contact`):** `gap` (auto-reads `layer_height` from the `.3mf`, e.g. `0.20 mm` on INDX / `0.15 mm` on XL), `clip-tab` (serrated breakaway teeth), or `dissimilar` (`0.0 mm` flush cradle for PETG/PVA).
+- **Multi-color FDM halftone texture processor (`halftone`, `tools/halftone_postprocess.py`)**
+  - Maps continuous-tone 2D images (cylindrical/planar) or 3D UV textures onto any PrusaSlicer print using **1 tool per layer** (zero mid-layer tool changes, zero wipe tower — inner perimeters prime each toolhead cleanly).
+  - Combines **Reiner et al. (2014)** phase-shifted radial perimeter wave modulation with **Murray-Davies linear-RGB simplex optical mixing** for any 2–8 loaded spools (CMYKW, RYGKW, or your real XL/INDX spools) plus analytic **RGB → CMYKW** separation.
+  - Embeds PrusaSlicer's native `Prusa_Slicer_custom_gcode_per_print_z.xml` for authentic XL / INDX tool changes and `M104.1` lookahead preheats, and includes a built-in `--swatch` calibration cylinder generator and 3-panel optical/halftone preview.
+- **Filament onboarding & PrusaSlicer 2.9 calibration suite (`tools/filament_cal.py`)**
+  - Searches user/vendor PrusaSlicer 2.9 presets, tracks spool specs + measured `#RRGGBB` + backlit transmission distance in `config/filament_library.yaml`, generates parametric `.3mf` calibration prints (`temp`, Ellis `flow` patches, `flow-cube`, `M572` `pa` tower, post-processed `G1 E` `retract` tower, `mvs` staircase, and 6-step `swatch`, plus multi-spool sequential XL plates), injects 3D QOI/PNG thumbnails into `.bgcode`, and writes validated `.ini` presets with automatic backups.
+- **GPU background removal (`remove-bg`, `gojo-seg` MCP)**
+  - Runs `PramaLLC/BEN3` on `gojo` for clean transparent RGBA cutouts, 1:1 padded Meshy reference crops, or solid-background composites.
 - **Print-setting trials & top-section test trims (`settings`)**
   - Copy any job or saved `.3mf` byte-for-byte with updated print settings, variable layer-height ranges (`--layer-range`), or `--keep-above Z` capped top-only test prints.
 
@@ -38,6 +46,8 @@ Designed to work with Claude Code / Antigravity agent workflows under [`.claude/
 | [`.claude/skills/enhance-paint-details/`](.claude/skills/enhance-paint-details/SKILL.md) | Six-stage workflow for sharpening eyes, brows, mouths, logos, and hand-painted details |
 | [`.claude/skills/cut-for-printing/`](.claude/skills/cut-for-printing/SKILL.md) | Splitting models into printable parts with hidden seams and alignment pins |
 | [`.claude/skills/add-model-supports/`](.claude/skills/add-model-supports/SKILL.md) | Adding FDM-native modeled breakaway supports (`--islands-only` or full fins + trusses) |
+| [`.claude/skills/halftone-texture/`](.claude/skills/halftone-texture/SKILL.md) | Multi-color FDM halftone texture mapping (Reiner 2014 + CMYKW / N-spool optical mixing) |
+| [`.agents/skills/calibrate-filament/`](.agents/skills/calibrate-filament/SKILL.md) | Filament onboarding, test-print generation, `.bgcode` thumbnail/upload tooling, and PrusaSlicer 2.9 `.ini` preset calibration |
 | [`.claude/agents/job-runner.md`](.claude/agents/job-runner.md) | Delegated subagent for routine pipeline runs with pre-decided flags |
 
 ---

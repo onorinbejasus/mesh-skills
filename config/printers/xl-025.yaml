@@ -1,8 +1,10 @@
 # Prusa XL, 5 toolheads, 0.25 mm nozzles ("Cryo": BiQu Cryo plates, 35 °C bed in every filament preset).
-# Slots and settings below come from the user's saved roar plate (2026-11-25) and config bundle.
+# Slots updated 2026-11-29 to CMYKW (Sunlu, Sunlu, Sunlu, Elegoo, Overture).
+# 2026-12-06: all 5 slots use tuned per-spool presets from tools/filament_cal.py, colors measured from swatches
+# (config/filament_library.yaml).
 # Update the slots to the spools actually loaded. Colors are matched against `color`, so use the
 # real spool color. Parts and edits refer to slots by name (white, skin, red...), so slot numbers can
-# differ between printers. The previous layout is in history/xl-025-2026-11-23.yaml.
+# differ between printers. Previous layouts are in history/.
 
 printer:
   preset: "Original Prusa XL - 5T Input Shaper 0.25 nozzle - Cryo"
@@ -16,8 +18,8 @@ printer:
     support_material_style: "organic"
 
 slots:
-  1: { name: "Skin PLA",   color: "#FDA87E", preset: "Overture PLA @ XL - Cryo",       loaded: true }
-  2: { name: "Yellow PLA", color: "#DDCB16", preset: "Sunlu PLA @XL - Reduced Wiping", loaded: true }
-  3: { name: "Navy PLA",   color: "#27256C", preset: "Elegoo PLA @XL - Lower",         loaded: true }
-  4: { name: "White PLA",  color: "#FFF0E2", preset: "Overture PLA @ XL - Cryo",       loaded: true }
-  5: { name: "Red PLA",    color: "#F80007", preset: "Sunlu PLA @XL - Reduced Wiping", loaded: true }
+  1: { name: "Cyan PLA", color: "#317AB9", preset: "Sunlu PLA @XL - Cryo", loaded: true }
+  2: { name: "Magenta PLA", color: "#C54A76", preset: "Sunlu PLA Magenta @XL - Cryo", loaded: true }
+  3: { name: "Yellow PLA", color: "#FFF564", preset: "Sunlu PLA Yellow @XL - Cryo", loaded: true }
+  4: { name: "Black PLA", color: "#1E1F20", preset: "Elegoo PLA @XL - Cryo", loaded: true }
+  5: { name: "White PLA", color: "#F4F4EC", preset: "Overture PLA White @XL - Cryo", loaded: true }
