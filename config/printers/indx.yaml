@@ -14,14 +14,15 @@ printer:
   physical_printer: "Indx"
 
 slots:
-  # 2026-12-05: slots 1-4, 6-8 use per-spool presets from tools/filament_cal.py, colors measured from swatches
-  # (config/filament_library.yaml). Slot 5 (Sunlu tan) is still the 2026-11-25 suggested color, not measured.
-  # Previous layout (gouging-fire palette: cream, brown, teal): history/indx-2026-12-05-before-tuned-spools.yaml.
+  # 2026-12-17: The Trails 2026 Christmas Family Keepsake 8-color layout
+  # (previous Bosnia 2026 layout archived in history/indx-2026-12-17-before-trails-2026.yaml).
+  # T1, T2, T6, T7 use calibrated INDX presets & measured colors; T3 uses Polymaker Matte Pastel Peach INDX;
+  # T4, T5, T8 use brand INDX presets (35 C Cryo bed).
   1: { name: "Black PLA", color: "#1E1F20", preset: "Elegoo PLA - INDX", loaded: true }
   2: { name: "White PLA", color: "#F4F4EC", preset: "Overture PLA White - INDX", loaded: true }
-  3: { name: "Beige PLA", color: "#E5C7B1", preset: "Overture PLA Beige - INDX", loaded: true }
-  4: { name: "Orange PLA", color: "#FF9634", preset: "Overture PLA Orange - INDX", loaded: true }
-  5: { name: "Tan PLA", color: "#F2B968", preset: "Sunlu PLA - INDX", loaded: true }
-  6: { name: "Burgundy PLA", color: "#5C282E", preset: "Overture PLA Burgundy - INDX", loaded: true }
+  3: { name: "Pastel Peach PLA", color: "#F6BF8B", preset: "Polymaker PLA Matte Pastel Peach - INDX", loaded: true }
+  4: { name: "Dark Green PLA", color: "#4C623B", preset: "Overture PLA - INDX", loaded: true }
+  5: { name: "Red PLA", color: "#C53324", preset: "Overture PLA - INDX", loaded: true }
+  6: { name: "Orange PLA", color: "#FF9634", preset: "Overture PLA Orange - INDX", loaded: true }
   7: { name: "Blue PLA", color: "#2F56A2", preset: "Elegoo PLA Blue - INDX", loaded: true }
-  8: { name: "Gray PLA", color: "#7B8288", preset: "Overture PLA Gray - INDX", loaded: true }
+  8: { name: "Gold / Tan PLA", color: "#CFA651", preset: "Sunlu PLA - INDX", loaded: true }

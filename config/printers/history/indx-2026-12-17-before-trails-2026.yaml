@@ -1,0 +1,28 @@
+# What is physically loaded on the Prusa CORE One+ INDX (8 toolheads).
+# Update this whenever you swap a spool. The color matcher only uses slots
+# with loaded: true, and matches against `color`, so use the REAL spool color
+# (a photo-picked hex is fine), not the bright display colors PrusaSlicer uses.
+#
+#   color  : hex color of the actual filament
+#   preset : PrusaSlicer filament preset (your own user preset or a system one)
+
+printer:
+  preset: "Prusa CORE One INDX 8T HF0.4 nozzle - Home"
+  print_preset: "0.20mm Balanced ★ @COREONEINDX HF0.4"
+  # Physical printer entry in PrusaSlicer, used only as a hint in the report.
+  # The pipeline never uploads or starts a print.
+  physical_printer: "Indx"
+
+slots:
+  # 2026-12-16: Bosnia 2026 Chibi Keepsake 8-color layout
+  # (previous layout archived in history/indx-2026-12-16-before-bosnia-2026.yaml).
+  # T1, T7 measured/calibrated; T2, T4, T6 use calibrated Overture White INDX settings + catalog hexes;
+  # T3 uses Polymaker PLA Matte Pastel Peach (draft INDX preset); T5, T8 use brand INDX presets (35 C Cryo bed).
+  1: { name: "Gray PLA", color: "#7B8288", preset: "Overture PLA Gray - INDX", loaded: true }
+  2: { name: "Matte Skin PLA", color: "#F0DDC2", preset: "Overture PLA Matte Skin - INDX", loaded: true }
+  3: { name: "Pastel Peach PLA", color: "#F6BF8B", preset: "Polymaker PLA Matte Pastel Peach - INDX", loaded: true }
+  4: { name: "Matte Army Green PLA", color: "#6E8451", preset: "Overture PLA Matte Army Green - INDX", loaded: true }
+  5: { name: "Red PLA", color: "#C53324", preset: "Overture PLA - INDX", loaded: true }
+  6: { name: "Chocolate PLA", color: "#57361C", preset: "Overture PLA Chocolate - INDX", loaded: true }
+  7: { name: "Blue PLA", color: "#2F56A2", preset: "Elegoo PLA Blue - INDX", loaded: true }
+  8: { name: "Gold / Tan PLA", color: "#CFA651", preset: "Sunlu PLA - INDX", loaded: true }
