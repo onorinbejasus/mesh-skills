@@ -1,0 +1,47 @@
+# Targeted paint edits for Meshy_AI_chibi_girl_with_dog at 120 mm (CORE One+ INDX 8T).
+# Fixes baked-shadow splits (jeans gray->pastel blue, sneaker toe shadow->white, neck shadow->beige),
+# dog eye irises (magenta->black), eyelash corner specks, and full symmetric eyebrows.
+edits:
+  - name: sneaker toe cap gray shadow to white
+    region:
+      box: { min: [-20, -23, 0], max: [18, -13, 8.5] }
+    only: [gray]
+    to: white
+
+  - name: cargo jeans shaded gray to pastel blue (legs and pockets)
+    region:
+      box: { min: [-22, -16, 0], max: [22, 9.5, 29.8] }
+    only: [gray]
+    to: pastel blue
+
+  - name: cargo jeans shaded gray to pastel blue (upper waist below hoodie)
+    region:
+      box: { min: [-20, -16, 29.8], max: [12.5, 9.5, 31.8] }
+    only: [gray]
+    to: pastel blue
+
+  - name: dog eye magenta irises to black
+    region:
+      box: { min: [-22, -26, 64.5], max: [-7, -18, 72] }
+    only: [magenta]
+    to: black
+
+  - name: girl eyelash magenta specks
+    region:
+      box: { min: [-20, -22, 86.5], max: [20, -4, 95] }
+    only: [magenta]
+    reclassify: { slots: [black, beige] }
+
+  - name: girl eyebrows full arch
+    region:
+      box: { min: [-15.5, -20, 94], max: [13, -11, 101] }
+    only: [black, beige]
+    reclassify: { slots: [black, beige], bias: { black: 32 } }
+    smooth: 1
+
+  - name: girl neck under chin (undo enclosed black flood)
+    region:
+      box: { min: [-8, -17, 67], max: [6.5, 5, 77] }
+    only: [black]
+    reclassify: { slots: [black, beige], bias: { beige: 5 } }
+    smooth: 1
