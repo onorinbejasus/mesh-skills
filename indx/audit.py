@@ -37,7 +37,6 @@ from scipy.spatial import cKDTree
 from . import colorize as C
 from . import details as D
 from . import sculpt as SC
-from . import subpaint as SP
 from . import threemf as T3
 from . import userpaint as UP
 
@@ -102,11 +101,7 @@ def _dominant_slots(codes: np.ndarray, base: int) -> np.ndarray:
     dom = np.full(len(codes), base, dtype=np.int32)
     for i, cd in enumerate(codes):
         s = str(cd)
-        if not s:
-            continue
-        if len(s) <= 2:
-            dom[i] = next(iter(UP.decode(s, base).keys()))
-        else:
+        if s:
             sh = UP.decode(s, base)
             dom[i] = max(sh, key=sh.get)
     return dom
@@ -128,7 +123,7 @@ def _local_seam_share(mesh: trimesh.Trimesh, dom: np.ndarray, region: np.ndarray
     idx = np.flatnonzero(region)
     if len(idx) == 0:
         return np.ones(len(dom), dtype=np.float32)
-    # Include 2-ring halo around region so boundary values don't clip
+    # 2-ring halo around region so boundary values don't clip
     adj = mesh.face_adjacency
     ext = region.copy()
     for _ in range(2):
@@ -202,7 +197,7 @@ def find_paint_hotspots(
     if not seam_e.any():
         return [], {"n_faces": n_faces, "seam_edges": 0, "scale": round(scale, 2)}
 
-    # Physical-scale curvature grooves & sculpted panels (resolution-independent, pinhole-sealed!)
+    # Physical-scale curvature grooves and sculpted panels
     regions, H_curv = SC.curvature_regions(
         mesh, groove_rad_per_mm=groove_rad_per_mm, radius_mm=0.22 * scale, dilate_mm=0.46 * scale
     )
@@ -219,9 +214,6 @@ def find_paint_hotspots(
         v_idx = np.flatnonzero(valley_e)
         v_tree = cKDTree(emid[v_idx])
         dists, nbrs = v_tree.query(emid[seam_not_in_valley], k=4, distance_upper_bound=search_radius_mm)
-        if dists.ndim == 1:
-            dists = dists[:, None]
-            nbrs = nbrs[:, None]
         s_dirs = edir[seam_not_in_valley]
         min_off = 0.20 * scale
         off_hit = np.zeros(len(seam_not_in_valley), dtype=bool)
@@ -388,7 +380,7 @@ def find_paint_hotspots(
         vlab = _view_label(nrm)
         hidden_boost = 0.45 if vlab in ("Underside", "Top") else 0.0
         eff_a = min(tot_a, 12.0 * (scale ** 2))
-        # Do NOT crush smooth off-valley or split-panel bleeds: clean bleeds across sculpted grooves are real bugs!
+        # Only a mild discount for clean off-valley bleeds: they are still real defects
         smooth_ov_penalty = 0.85 if (f_ov > 0.6 and f_sp < 0.1 and f_fr < 0.08 and f_mi < 0.05 and f_sd < 0.05) else 1.0
         score = eff_a * smooth_ov_penalty * (0.3 + 1.3 * f_ov + 2.6 * f_sp + 2.0 * f_fr + 1.8 * f_mi + 2.2 * f_sd + hidden_boost)
 
@@ -735,8 +727,7 @@ def audit_3mf(
                 res=res, title=title, highlight_center=h.center, highlight_radius_mm=rad,
                 cam_dist=cdist,
             ))
-        cols = 4 if len(macro_imgs) >= 4 else len(macro_imgs)
-        _grid_sheet(macro_imgs, cols=cols).save(macro_path)
+        _grid_sheet(macro_imgs, cols=min(4, len(macro_imgs))).save(macro_path)
 
     # 2. Enlarged 6-direction overview (Front, Back, Left, Right, Top, Bottom) with hotspot pins
     ctr_all = 0.5 * (mesh.bounds[0] + mesh.bounds[1])
@@ -777,7 +768,7 @@ def audit_3mf(
     cut_imgs = [
         _render_sub_ortho(
             mesh, lut, dom, codes, base, c_pt, c_sp, d, res=res, bg=(0.45, 0.45, 0.45),
-            title=lbl, clip_mask=cm, front_only=True, bucket_outline=False,
+            title=lbl, clip_mask=cm, front_only=True,
         )
         for lbl, c_pt, c_sp, d, cm in cut_specs
     ]

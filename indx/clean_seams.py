@@ -100,7 +100,7 @@ def _reassign_faces_geodesic(
     C = mesh.triangles_center
     step = np.linalg.norm(C[e1] - C[e0], axis=1) + 1e-6
 
-    # Build a subgraph only over `remove_mask` + its 1-ring surviving border for speed!
+    # Subgraph over `remove_mask` plus its 1-ring surviving border
     in_rem = remove_mask
     border_e = (in_rem[e0] & ~in_rem[e1]) | (in_rem[e1] & ~in_rem[e0])
     sub_nodes_mask = in_rem.copy()
@@ -117,13 +117,11 @@ def _reassign_faces_geodesic(
     w = step[keep_e]
     G = sparse.csr_matrix((np.r_[w, w], (np.r_[u, v], np.r_[v, u])), shape=(len(sub_nodes), len(sub_nodes)))
 
-    # Process removed components grouped by their allowed target slot tuple (fast batch Dijkstra!)
     rem_local = np.flatnonzero(in_rem[sub_nodes])
     surv_local = np.flatnonzero(~in_rem[sub_nodes])
     surv_slots = labels[sub_nodes[surv_local]]
 
-    # Group removed faces by unique target slot tuples
-    # First assign direct single-target components immediately (0 Dijkstra needed!)
+    # Single-target components are assigned directly; the rest are grouped by target tuple
     pair_groups: dict[tuple[int, ...], list[int]] = {}
     for cid, targets in allowed_map.items():
         if len(targets) == 1:
@@ -134,7 +132,7 @@ def _reassign_faces_geodesic(
     if not pair_groups:
         return out
 
-    # For multi-target bridges (usually <= 15 unique pairs across the whole mesh), run geodesic Voronoi per unique slot!
+    # Multi-target bridges: geodesic distance from each needed slot's surviving faces
     needed_slots = sorted({s for pair in pair_groups for s in pair})
     dist_by_slot: dict[int, np.ndarray] = {}
     for s in needed_slots:
@@ -179,7 +177,6 @@ def suppress_bridge_fringes(
 
     total_bridges = 0
     total_specks = 0
-    total_changed_faces = 0
 
     for _pass in range(sp.passes):
         same = lbl[e0] == lbl[e1]
@@ -215,7 +212,7 @@ def suppress_bridge_fringes(
         if len(cand_cids) == 0:
             break
 
-        # Build neighbor perimeter breakdown ONLY for candidate components (fast!)
+        # Neighbor perimeter breakdown for candidate components only
         cand_flag = np.zeros(nc, dtype=bool)
         cand_flag[cand_cids] = True
         m_c = cand_flag[c_src]
@@ -253,10 +250,9 @@ def suppress_bridge_fringes(
 
             # Case 1: Isolated sub-nozzle speck surrounded almost entirely by 1 color
             if ar <= sp.max_speck_mm2 and w_eff <= sp.max_speck_width_mm and sh1 >= 0.85:
-                # Protect tiny high-contrast deliberate details (e.g. white penguin catchlights on black!)
+                # Keep bright catchlights inside dark surroundings (e.g. white penguin eye highlights)
                 if c_slot in labs and s1 in labs:
                     de_pair = float(np.linalg.norm(labs[c_slot] - labs[s1]))
-                    # Specifically protect bright white catchlights inside dark black!
                     is_bright_catchlight = (labs[c_slot][0] > 85.0) and (labs[s1][0] < 25.0) and (de_pair >= sp.protect_high_contrast_de)
                     if is_bright_catchlight:
                         continue
@@ -278,7 +274,7 @@ def suppress_bridge_fringes(
                 continue
 
             # Case 3: Triple-junction bridge crust (e.g. gold crust at a mouth corner touching peach, red, white)
-            # Thin ribbon/sliver touching 3+ colors whose lightness lies inside its top-3 neighbors' lightness span!
+            # Thin sliver touching 3+ colors whose lightness lies inside its top-3 neighbors' lightness span
             if ar <= 6.0 and w_eff <= 0.62 and len(nbr_lens) >= 3:
                 top3 = [s for sh, s in nbr_lens[:3] if sh >= 0.08]
                 if len(top3) >= 2 and c_slot in labs and all(s in labs for s in top3):
@@ -286,7 +282,7 @@ def suppress_bridge_fringes(
                     nbr_cs = [float(np.hypot(labs[s][1], labs[s][2])) for s in top3]
                     lc = labs[c_slot]
                     cc = float(np.hypot(lc[1], lc[2]))
-                    # Protect bright white teeth/catchlights, dark black pupils, and vivid red lips!
+                    # Keeps white teeth/catchlights, black pupils and vivid red lips
                     in_l = (min(nbr_ls) - sp.lightness_margin) <= lc[0] <= (max(nbr_ls) + sp.lightness_margin)
                     not_chroma_out = cc <= (max(nbr_cs) + sp.chroma_outlier_margin)
                     if in_l and not_chroma_out:
@@ -312,7 +308,6 @@ def suppress_bridge_fringes(
         lbl = lbl_new
         total_bridges += pass_bridges
         total_specks += pass_specks
-        total_changed_faces += chg
         if chg == 0:
             break
 
@@ -371,7 +366,7 @@ def project_clean_subtri(
     V0, V1, V2 = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
     C = (V0 + V1 + V2) / 3.0
 
-    # Fast 7-point probe per triangle to detect boundary-straddling triangles (zero missed thin features!)
+    # 7-point probe per triangle to detect boundary-straddling triangles
     probes = [
         C,
         0.85 * V0 + 0.075 * V1 + 0.075 * V2,
@@ -387,7 +382,7 @@ def project_clean_subtri(
     for p in probes[1:]:
         all_same &= (ref_labels[tree.query(p, workers=-1)[1]] == s_c)
 
-    # Also check a 1-ring around boundary faces so smooth Gaussian shifts near edges never get clipped!
+    # Add a 1-ring around boundary faces so Gaussian shifts near edges aren't clipped
     is_cap = d_c > cap_dist_mm
     bnd = (~is_cap) & (~all_same)
     adj = target_mesh.face_adjacency
@@ -426,7 +421,7 @@ def project_clean_subtri(
             nlabs = ref_labels[qi]  # (P, k)
             nareas = ref_areas[qi]  # (P, k)
 
-            # Adaptive bandwidth: tighten sigma where any neighbor belongs to a protected tiny feature (catchlight!)
+            # Tighter sigma where any neighbor belongs to a protected tiny feature (e.g. catchlight)
             if small_feature_ref_mask is not None:
                 near_small = small_feature_ref_mask[qi].any(axis=1)
                 inv_2sig2 = np.where(near_small, inv_2sig2_sm, inv_2sig2_std)[:, None]
@@ -434,7 +429,7 @@ def project_clean_subtri(
                 inv_2sig2 = inv_2sig2_std
 
             wts = nareas * np.exp(-(dists * dists) * inv_2sig2)  # (P, k)
-            # Accumulate weighted votes per slot (vectorized across all P points!)
+            # Weighted votes per slot
             P_tot = len(pts)
             votes = np.zeros((P_tot, max_slot), dtype=np.float64)
             row_idx = np.repeat(np.arange(P_tot), k_neighbors)
@@ -519,7 +514,7 @@ def smooth_boundaries_taubin(
     for k, s in enumerate(reg_slots):
         F_score[lbl[reg_faces] == s, k] = 1.0
 
-    # Alternating Taubin (+lam, mu) passes: removes boundary zigzags with ZERO shrinkage of small islands!
+    # Alternating Taubin (lam, mu) passes remove boundary zigzags without shrinking small islands
     for _ in range(iters):
         for step_w in (lam, mu):
             acc = np.zeros_like(F_score)

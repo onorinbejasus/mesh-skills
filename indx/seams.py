@@ -50,7 +50,7 @@ class SeamSnapSpec:
     convex_penalty: float = 1.25    # mild penalty for cutting along convex bevels (keeps color off raised bevels)
     align_min_cos: float = 0.55     # min |cos(angle)| between valley edge & nearest seam edge
     core_quantile: float = 0.75     # top (1-q) deepest interior faces of thin islands stay hard-anchored
-    min_core_mm2: float = 0.35      # only thin islands >= this area get core anchors (never lock tiny noise specks!)
+    min_core_mm2: float = 0.35      # only thin islands >= this area get core anchors (tiny noise specks stay free)
     ridge_min_frac: float = 0.0     # optional convex medial-ridge tip anchor (0 = off [default]; >0 protects narrow tips but can lock border patches)
     slot_reach_mult: float = 1.2    # a free face may only adopt slots already present within band_mm * slot_reach_mult
     w_smooth: float = 1.0           # pairwise edge strength (per mm of shared edge)
@@ -60,6 +60,10 @@ class SeamSnapSpec:
     tex_min_mult: float = 0.15      # minimum pairwise multiplier on sharp texture edges (keeps flat printed art crisp)
     iterations: int = 3             # alpha-expansion sweeps
     min_island_mm2: float = 0.0     # optional post-snap tiny speck cleanup (0 = off)
+
+
+def _no_change(band_faces: int = 0) -> dict:
+    return {"changed_faces": 0, "changed_mm2": 0.0, "band_faces": band_faces, "valley_band_faces": 0}
 
 
 def _mesh_edge_stats(mesh: trimesh.Trimesh):
@@ -196,12 +200,12 @@ def snap_seams_to_valleys(
     adj, edge_len, edge_dir, edge_mid, angle_deg, convex, step = _mesh_edge_stats(mesh)
 
     if len(adj) == 0:
-        return lbl, {"changed_faces": 0, "changed_mm2": 0.0, "band_faces": 0, "valley_band_faces": 0}
+        return lbl, _no_change()
 
     e0, e1 = adj[:, 0], adj[:, 1]
     diff_e = lbl[e0] != lbl[e1]
     if not diff_e.any():
-        return lbl, {"changed_faces": 0, "changed_mm2": 0.0, "band_faces": 0, "valley_band_faces": 0}
+        return lbl, _no_change()
 
     G = sparse.coo_matrix(
         (np.r_[step, step], (np.r_[e0, e1], np.r_[e1, e0])),
@@ -213,7 +217,7 @@ def snap_seams_to_valleys(
     if face_mask is not None:
         border_faces = border_faces[face_mask[border_faces]]
     if len(border_faces) == 0:
-        return lbl, {"changed_faces": 0, "changed_mm2": 0.0, "band_faces": 0, "valley_band_faces": 0}
+        return lbl, _no_change()
 
     # Geodesic distance from existing color boundary
     dist_border = dijkstra(G, directed=False, indices=border_faces, min_only=True, limit=sp.band_mm * 1.45)
@@ -239,7 +243,7 @@ def snap_seams_to_valleys(
         nxt[e0[conc_face[e1]]] = True
         conc_face = nxt
 
-    # Hard anchors: explicit protect_mask, keep_slots, and medial cores of real thin islands (>= min_core_mm2)!
+    # Hard anchors: explicit protect_mask, keep_slots, and medial cores of real thin islands (>= min_core_mm2)
     hard_protect = _medial_core_anchors(
         lbl, e0, e1, areas, dist_border, sp.band_mm, sp.core_quantile,
         min_core_mm2=sp.min_core_mm2, ridge_min_frac=sp.ridge_min_frac, concave_face_mask=conc_face,
@@ -251,14 +255,12 @@ def snap_seams_to_valleys(
     free_mask &= ~hard_protect
 
     if not free_mask.any():
-        return lbl, {"changed_faces": 0, "changed_mm2": 0.0, "band_faces": 0, "valley_band_faces": 0}
+        return lbl, _no_change()
 
-    # Build KD-tree on existing seam edges (used for BOTH tangent alignment AND local 2-slot restriction!)
+    # KD-tree on existing seam edges, for tangent alignment
     seam_tree = cKDTree(edge_mid[diff_idx])
-    seam_s0 = lbl[e0[diff_idx]]
-    seam_s1 = lbl[e1[diff_idx]]
 
-    # Concave valley detection with seam-tangent alignment (blocks perpendicular decorative grooves!)
+    # Concave valleys aligned with the seam tangent (ignores perpendicular decorative grooves)
     conc_deg = conc_deg_all
     cand_valley_e = np.flatnonzero((conc_deg >= sp.valley_deg * 0.75) & (free_mask[e0] | free_mask[e1]))
     aligned_conc = np.zeros(len(adj), dtype=np.float64)
@@ -285,7 +287,7 @@ def snap_seams_to_valleys(
     valley_faces = np.unique(adj[strong_aligned_e].ravel()) if strong_aligned_e.any() else np.array([], dtype=np.int64)
     if len(valley_faces):
         # Must exceed band_mm (1.6x) so faces on the far side of a seam near a valley never drop out
-        # of `active_free` and become artificial hard-anchor nails inside the seam band!
+        # of `active_free` and become artificial hard anchors inside the seam band.
         dist_valley = dijkstra(G, directed=False, indices=valley_faces, min_only=True, limit=sp.band_mm * 1.7)
         near_valley = dist_valley <= sp.band_mm * 1.6
     else:
@@ -293,12 +295,12 @@ def snap_seams_to_valleys(
 
     active_free = free_mask & near_valley
     if not active_free.any():
-        return lbl, {"changed_faces": 0, "changed_mm2": 0.0, "band_faces": int(free_mask.sum()), "valley_band_faces": 0}
+        return lbl, _no_change(int(free_mask.sum()))
 
     # For every active_free face, unlock ONLY slots that actually appear on a face within
-    # `band_mm * slot_reach_mult` (using per-slot KD-trees, resolution-independent!).
+    # `band_mm * slot_reach_mult` (per-slot KD-trees).
     # Normal 2-color seams only see their 2 slots (blocking non-adjacent bleed like eye iris -> brow),
-    # while true 3-color triple junctions (lip/teeth/mouth corner, strap/backpack/hoodie) see all 3!
+    # while 3-color triple junctions (lip/teeth/mouth corner) see all 3.
     af_nodes = np.flatnonzero(active_free)
     af_pts = mesh.triangles_center[af_nodes]
     reach = sp.band_mm * sp.slot_reach_mult
@@ -307,11 +309,7 @@ def snap_seams_to_valleys(
     af_allow_mask = np.zeros((len(af_nodes), max_s), dtype=bool)
     centers_all = mesh.triangles_center
     for s in present_slots:
-        s_idx = np.flatnonzero(lbl == s)
-        if not len(s_idx):
-            continue
-        # Only need border/near-band faces of slot s (or all faces of slot s — fast in C++)
-        stree = cKDTree(centers_all[s_idx])
+        stree = cKDTree(centers_all[lbl == s])
         d_s, _ = stree.query(af_pts, distance_upper_bound=reach)
         af_allow_mask[:, int(s)] = np.isfinite(d_s)
     af_row_of = np.full(n, -1, dtype=np.int32)
@@ -327,7 +325,7 @@ def snap_seams_to_valleys(
     keep_sub = shell[e0] & shell[e1]
     sub_e = adj[keep_sub]
 
-    # Pairwise weights: aligned concave valleys are super cheap; convex bevels penalized!
+    # Pairwise weights: aligned concave valleys are cheap to cut, convex bevels are penalized
     conc_sub = aligned_conc[keep_sub]
     conv_sub = convex[keep_sub] & (angle_deg[keep_sub] >= sp.valley_deg)
     mult = 1.0 / (1.0 + (conc_sub / max(sp.valley_deg, 1e-3)) ** sp.valley_power)
@@ -337,7 +335,7 @@ def snap_seams_to_valleys(
     # Optional shading-tolerant per-edge texture contrast cue:
     # Sharp flat texture boundaries (hat stripes, eye iris/sclera/catchlight) become cheap right on
     # the texture edge so min-cut prefers staying on the crisp printed edge instead of sliding to a
-    # distant groove, while AO gradients inside creases stay smooth and let the valley floor win!
+    # distant groove, while AO gradients inside creases stay smooth and let the valley floor win.
     if true_lab is not None and sp.tex_edge_de > 0:
         d_lab = true_lab[sub_e[:, 0]] - true_lab[sub_e[:, 1]]
         d_lab[:, 0] *= sp.tex_l_scale
@@ -398,12 +396,12 @@ def snap_seams_to_valleys(
         free_rows = np.flatnonzero(is_free_loc)
         anchor_rows = np.flatnonzero(~is_free_loc)
 
-        # Strict local seam restriction: start all free choices at BIG, then unlock ONLY current slot
-        # and the local slots meeting at that face's nearest seam / triple junction!
+        # Strict local seam restriction: every choice starts at BIG; unlock the current slot
+        # and the slots within reach of this face.
         unary = np.full((m_loc, len(slots_here)), BIG, dtype=np.float64)
         free_nodes = nodes[free_rows]
         keep_cost = sp.w_keep_valley * areas[free_nodes]
-        loc_allow = af_allow_mask[af_row_of[free_nodes]]  # (F_free, 19)
+        loc_allow = af_allow_mask[af_row_of[free_nodes]]
         for k, s in enumerate(slots_here):
             ok_s = loc_allow[:, int(s)]
             if ok_s.any():
