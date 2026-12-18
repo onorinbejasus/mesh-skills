@@ -17,11 +17,11 @@ ones can't; most models stop after stage 2 or 3.
 | Stage | Who | What | Output |
 |---|---|---|---|
 | 1. Auto | Claude | `prepare MODEL --height H --printer P --out jobs/<model>-<H>mm-<printer>` | job folder, PASS/FAIL, preview |
-| 2. Review | both | preview.png + REVIEW.md: dE, suggested filaments, warnings, close-up panel. Fix **inventory** first (a missing color is not a paint problem). | list of problem features |
-| 3. Rules | Claude | Features the texture or shape **does** carry: `edits/` (reclassify, enclosure) and `parts/` (segment, contour, band, shape features), plus `checks:` written from the user's description. Re-run into `-v2`, `-v3`... | PASS + renders |
+| 2. Review | both | preview.png + REVIEW.md + `audit JOB` (macro zoom of top hidden/off-valley/underside bleeds + 6-view map incl. top & bottom). Fix **inventory** first (a missing color is not a paint problem). | list of problem features + `audit_macro.png` |
+| 3. Rules | Claude | Features the texture or shape **does** carry: `edits/` (reclassify, enclosure), `parts/` (segment, contour, band, shape features), `snap-seams` (valley-floor min-cut + sub-triangle smoothing), plus `checks:` written from the user's description. Re-run into `-v2`, `-v3`... | PASS + renders |
 | 3b. AI (optional) | Claude | Faint features: `propose JOB --find "eyebrows=yellow"` on gojo. Review `inspect/propose/` with the user before `--overrides`. Not for no-signal features. | suggestions, checked like rules |
-| 4. Strokes | user | Features with **no signal** (no texture contrast, no fold): user paints rough fills in PrusaSlicer on the latest job and saves. | saved 3MF |
-| 5. Keep paint | Claude | `keep-paint JOB SAVED.3mf --out overrides/<model>-strokes.npz --as-seeds` (rough fills, tidied) or without `--as-seeds` (exact touch-ups). It backs up the save to `manual/` and skips paint the job already carried. Re-run with the printed command into a new folder. | PASS + renders |
+| 4. Strokes / Paint-Zoom | user | For no-signal features or fine touch-ups, run `paint-zoom FILE.3mf --scale 2.5 [--contrast]` to create an enlarged painting copy so tiny bleeds and creases are huge in PrusaSlicer without touching the printable 3MF's scale, pins, or pauses; paint and save. | saved 3MF |
+| 5. Keep / Transfer paint | Claude | `keep-paint JOB SAVED.3mf --out overrides/<model>-strokes.npz [--as-seeds]` (now scale-aware!) OR `transfer-paint ZOOM_SAVED.3mf TARGET.3mf --out NEW.3mf` (copies exact sub-triangle paint back onto a printable/split 3MF while preserving scale, pins, and `M601` pauses). Re-run `audit` before handoff. | PASS + clean `audit_macro.png` |
 | 6. Hand off | user | Open the newest job in PrusaSlicer, check, slice and print. Claude never prints. | |
 
 What runs every time, with no setup: enclosed-cavity unification, merging of specks smaller than the
@@ -221,6 +221,55 @@ part-split GLBs carry thousands (the ManFigurine had 11,513 under 1 mm²). They 
 - A job's `rerun` must reproduce it. v5's had silently dropped `--edits`; reruns now carry every
   input as an absolute path. To verify a refactor, re-run the newest job into the scratchpad and diff
   labels against its state.npz (roar v5: 8 faces, 0.005 mm², all from the speck merge).
+
+## Part seams & sub-triangle splitting (`snap-seams`, `indx/seams.py`, `indx/subpaint.py`)
+Color-transfer and dilated-groove fills routinely misplace seams between sculpted parts in two ways:
+1. **Bevel bleed:** Symmetric groove dilation + equal-speed BFS places the seam partway up a raised
+   part's rounded convex bevel (e.g., straps on a backpack) instead of the concave valley floor.
+2. **AO shadow pullback:** Texture lightness (`L*`) thresholds stop short of the real groove wherever
+   Meshy baked ambient occlusion into a crease (e.g., dark hairlines around white upper teeth or
+   along raised strap edges).
+
+Run valley-floor min-cut seam snapping after automatic or rule-based cleanup (writes a new 3MF,
+patching only changed triangles and keeping printer config and hand-painted sub-triangle strokes
+verbatim):
+```bash
+indx_pipeline.py snap-seams JOB_OR_3MF --out OUT.3mf --band 0.75 [--subpaint 3] [--state JOB/state.npz]
+```
+- **Valley-floor min-cut (`indx.seams.snap_seams_to_valleys`):** Solves a local PyMaxflow graph cut
+  inside a narrow band (`--band 0.75` mm) around existing seams with three safety invariants:
+  1. **Aligned concave valleys only:** Only concave dihedral edges roughly parallel to the nearby
+     seam get discounted (`~33x` cheaper to cut); convex bevels are mildly penalized, and
+     perpendicular decorative grooves (e.g., cap-panel seams crossing a painted stripe) are ignored.
+  2. **Thin-island medial-core anchoring:** Thin features narrower than `2 * band` (eyebrows, eye
+     catchlights, drawstrings, lettering strokes) keep their deepest interior spine hard-anchored
+     so they never shrink or collapse.
+  3. **Per-slot spatial reach restriction:** Every free face can only choose among slots already
+     present within `1.2 * band` (resolution-independent per-slot KD-trees: 2 slots along normal
+     seams, 3 at genuine triple junctions like lip/teeth/mouth corners), preventing non-adjacent
+     colors from cross-bleeding while allowing trapped corner slivers to clear.
+  Pass `--state JOB/state.npz` (auto-loaded when `JOB` is a job folder) to add shading-tolerant
+  per-edge texture contrast so flat printed art (stripes, irises, logos) stays locked in place.
+- **Sub-triangle border splitting (`--subpaint 3` default, `indx.seams.subpaint_seams` / `indx/subpaint.py`):**
+  Splits boundary-straddling triangles along smooth and curved sculpted seams (`--subpaint-crease 35`,
+  `--subpaint-iters 5`) into PrusaSlicer's native `TriangleSelector` quadtree (`depth=3` = 64
+  leaves/face, `depth=2` = 16 leaves/face, `0` = off), turning triangle-edge staircases on teeth
+  rims and backpack straps into silky curved lines without altering mesh geometry. Existing
+  hand-painted sub-triangle faces are preserved verbatim unless `--no-preserve-subpaint` is passed.
+
+## Sculpted-pad alignment, sub-triangle dust & underside checks (`indx/sculpt.py`, `indx/audit.py`)
+Lessons from `chibi-duo-christmas-2026` (2026-12-15/16):
+- **Measure paint against 3D sculpted shape (`indx/sculpt.py`):** Texture color alone routinely under-paints the tips and tails of sculpted eyebrows, eyelashes, and embossed lettering by 15–30%.
+  - `local_bump_height(mesh, face_mask, smooth_radius_mm)` uses detrended screened-Poisson + IRLS quadratic background removal (unlike naive Laplacian smoothing, it does not shrink curved foreheads).
+  - `extract_sculpted_pad(mesh, seed_mask, domain_mask, smooth_mask=...)` runs a concave-moat-discounted 2-label graph cut; pass a continuous `smooth_mask` across excluded regions (like eyeball sclera/iris) to avoid boundary edge artifacts.
+  - `measure_shape_alignment` + `check_pair_symmetry` quantify coverage, spill, tip-to-tip span, and L/R symmetry. Verify with 3-panel **Clay 3D | Diff (`RED=Miss GRN=Match CYN=Spill`) | Paint** renders.
+- **Embossed/debossed text & medallions:** Fit a local quadratic surface to the flat background disc, topologically lock the outer raised rim ring and any enclosed inner counters (Meshy often sculpts tiny raised islands inside `0`/`6` holes), run a concave-valley graph cut down the digit sidewalls, and smooth with depth-3 `subpaint_seams`. Never restore raw Meshy `v1` codes over a previously polished region, and always mask `subpaint_seams` back via `np.where(target_mask, new_sub, prev_codes)` + a per-region regression diff guard.
+- **Floating sub-triangle dust (`indx/audit.py` Check #5):** Raw Meshy `color-transfer.3mf` exports hide thousands of `< 50%` sub-triangle confetti faces invisible to dominant-slot checks. Check #5 flags any sub-triangle face carrying a minor slot (`>= 1.5%`) absent from its 1-ring vertex neighbors' dominant slots.
+- **Required extra inspection angles (from user hand-paint diffs):**
+  1. **Below-eye upward-tilted views:** Front-only bump extraction stops at the outer lash ridge and misses the downward-facing **upper-eyelid overhanging underside** where skin peeks out between lash and eyeball.
+  2. **Low upward-looking underside views:** Catch texture bleed on **limb-on-clothing contact undersides** (hands/forearms resting on sweaters, sleeves, or pants).
+  3. **±60° three-quarter head views:** Catch side-hairline bleeds against cheeks/backdrops and confirm bangs sidewall pulls stop cleanly above the forehead concave crease.
+  4. **Never stamp coarse axis-aligned boxes** onto features (they hit adjacent hair/props); always use connected components, concave-groove cuts, or `extract_sculpted_pad`.
 
 ## Don'ts
 - Don't relax `--min-island`, `--regions` or the size thresholds globally to rescue one feature.

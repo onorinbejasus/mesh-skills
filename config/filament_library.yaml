@@ -871,3 +871,424 @@ filaments:
         - at: 2026-12-05 13:11
           event: apply
           detail: update
+  polymaker-pla-matte-peach:
+    brand: Polymaker
+    material: PLA Matte
+    base_material: PLA
+    color_name: Peach
+    color_hex: '#ECA967'
+    color_measured: true
+    recommended:
+      nozzle_min_c: 200
+      nozzle_max_c: 230
+      bed_min_c: 35
+      bed_max_c: 60
+    physical:
+      diameter_mm: 1.75
+      density_g_cm3: 1.31
+      cost_per_kg: 15.99
+      spool_weight_g: 140.0
+      abrasive: false
+      drying: 45-50°C for 4-6h
+      transmission_distance_mm: 1.6
+    notes: '[2026-12-11 19:46 xl-025] Temp tower 230-200C: uniform matte finish and crisp overhangs on
+      all floors; 220-230C tightly fused bridges vs textured strands <=215C; Matte PLA brittle on snap
+      test across floors so chose warm 225C for max layer bond without 230C wisps
+
+      [2026-12-11 20:59 xl-025] Ellis 5-chip flow pass (97-101%): 99% best by eye and feel (101% starting
+      to ridge, 97% lean)
+
+      [2026-12-11 22:04 xl-025] Descending PA tower (0.14-0.02): hollow wall split cleanly from base at
+      Z=1mm (Matte PLA low Z-bond) but bands 2-7 crisp; 0.06-0.08 sharpest 90deg/apex edges (0.12-0.14
+      pinched, 0.02 slightly rounded); locked 0.07
+
+      [2026-12-11 23:10 xl-025] Retract tower (0.2-1.4mm at 40mm/s): zero stringing in any band; picked
+      0.4mm for real-world travel margin (matches Sunlu + Overture XL)
+
+      [2026-12-12 00:18 xl-025] MVS tower (2.6-9.8 mm3/s, solid-base fix): 100% uniform matte walls, curves
+      & seam all the way through 9.8 mm3/s (264 mm/s); set safe 85% cap at 8.3 mm3/s
+
+      [2026-12-12 00:54 xl-025] Swatch front-lit on black desk (raw #F2A965, balanced for ~2.5% warm light
+      -> #ECA967); backlit steps 0.2-1.6mm pass 75/48/41/34/24/17% vs 2.0mm body 18-19% -> TD 1.6mm'
+    updated_at: 2026-12-12 00:54
+    created_at: 2026-12-11 17:52
+    calibrations:
+      xl-025:
+        preset_name: Polymaker PLA Matte Peach @XL - Cryo
+        base_preset: Polymaker PolyTerra PLA @XL
+        base_source: vendor
+        status: tuned
+        tuned:
+          temperature: 225
+          first_layer_temperature: 230
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.99
+          pressure_advance: 0.07
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 8.3
+          idle_temperature: 70
+        history:
+        - at: 2026-12-11 17:52
+          event: init
+          detail: Bootstrapped from Polymaker PolyTerra PLA @XL (vendor)
+        - at: 2026-12-11 19:46
+          event: apply
+          detail: 'temperature: 215 -> 225; first_layer_temperature: 225 -> 230 | Temp tower 230-200C:
+            uniform matte finish and crisp overhangs on all floors; 220-230C tightly fused bridges vs
+            textured strands <=215C; Matte PLA brittle on snap test across floors so chose warm 225C for
+            max layer bond without 230C wisps'
+        - at: 2026-12-11 20:59
+          event: apply
+          detail: 'extrusion_multiplier: 1.0 -> 0.99 | Ellis 5-chip flow pass (97-101%): 99% best by eye
+            and feel (101% starting to ridge, 97% lean)'
+        - at: 2026-12-11 22:04
+          event: apply
+          detail: 'pressure_advance: 0.08 -> 0.07 | Descending PA tower (0.14-0.02): hollow wall split
+            cleanly from base at Z=1mm (Matte PLA low Z-bond) but bands 2-7 crisp; 0.06-0.08 sharpest
+            90deg/apex edges (0.12-0.14 pinched, 0.02 slightly rounded); locked 0.07'
+        - at: 2026-12-11 23:10
+          event: apply
+          detail: 'retract_length: 0.8 -> 0.4; retract_speed: None -> 40 | Retract tower (0.2-1.4mm at
+            40mm/s): zero stringing in any band; picked 0.4mm for real-world travel margin (matches Sunlu
+            + Overture XL)'
+        - at: 2026-12-12 00:18
+          event: apply
+          detail: 'max_volumetric_speed: 17.0 -> 8.3 | MVS tower (2.6-9.8 mm3/s, solid-base fix): 100%
+            uniform matte walls, curves & seam all the way through 9.8 mm3/s (264 mm/s); set safe 85%
+            cap at 8.3 mm3/s'
+        - at: 2026-12-12 00:54
+          event: apply
+          detail: 'color_hex: #ECA967 (measured); TD: 1.60 mm | Swatch front-lit on black desk (raw #F2A965,
+            balanced for ~2.5% warm light -> #ECA967); backlit steps 0.2-1.6mm pass 75/48/41/34/24/17%
+            vs 2.0mm body 18-19% -> TD 1.6mm'
+  overture-pla-matte-skin:
+    brand: Overture
+    material: PLA Matte
+    base_material: PLA
+    color_name: Skin
+    color_hex: '#F0DDC2'
+    color_measured: false
+    recommended:
+      nozzle_min_c: 190
+      nozzle_max_c: 220
+      bed_min_c: 35
+      bed_max_c: 60
+    physical:
+      diameter_mm: 1.75
+      density_g_cm3: 1.24
+      cost_per_kg: 18.99
+      spool_weight_g: 235.0
+      abrasive: false
+      drying: 45-50°C for 4-6h
+      transmission_distance_mm: null
+    notes: 'Catalog hex #F0DDC2 (unmeasured); print settings copied from calibrated Overture PLA White
+
+      [2026-12-16 21:00 indx] Copied Overture White''s calibrated INDX values; not individually tested
+      on this spool
+
+      [2026-12-16 21:00 xl-025] Copied Overture White''s calibrated XL 0.25mm values; not individually
+      tested on this spool'
+    updated_at: 2026-12-16 21:00
+    created_at: 2026-12-16 21:00
+    calibrations:
+      indx:
+        preset_name: Overture PLA Matte Skin - INDX
+        base_preset: Overture PLA - INDX
+        base_source: user
+        status: tuned
+        tuned:
+          temperature: 210
+          first_layer_temperature: 215
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.98
+          pressure_advance: 0.03
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 18.0
+          idle_temperature: null
+        history:
+        - at: 2026-12-16 21:00
+          event: init
+          detail: Bootstrapped from Overture PLA - INDX (user)
+        - at: 2026-12-16 21:00
+          event: apply
+          detail: 'temperature: 207 -> 210; first_layer_temperature: 217 -> 215; bed_temperature: 35 ->
+            35; first_layer_bed_temperature: 35 -> 35; extrusion_multiplier: 1.0 -> 0.98; pressure_advance:
+            0.027 -> 0.03; retract_length: 2.0 -> 0.4; retract_speed: None -> 40; max_volumetric_speed:
+            17.0 -> 18.0 | Copied Overture White''s calibrated INDX values; not individually tested on
+            this spool'
+      xl-025:
+        preset_name: Overture PLA Matte Skin @XL - Cryo
+        base_preset: Overture PLA @ XL - Cryo
+        base_source: user
+        status: tuned
+        tuned:
+          temperature: 210
+          first_layer_temperature: 215
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.98
+          pressure_advance: 0.06
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 8.3
+          idle_temperature: 70
+        history:
+        - at: 2026-12-16 21:00
+          event: init
+          detail: Bootstrapped from Overture PLA @ XL - Cryo (user)
+        - at: 2026-12-16 21:00
+          event: apply
+          detail: 'temperature: 205 -> 210; first_layer_temperature: 215 -> 215; bed_temperature: 35 ->
+            35; first_layer_bed_temperature: 35 -> 35; extrusion_multiplier: 0.98 -> 0.98; pressure_advance:
+            0.12 -> 0.06; retract_length: 0.8 -> 0.4; retract_speed: None -> 40; max_volumetric_speed:
+            10.0 -> 8.3; idle_temperature: 70 -> 70 | Copied Overture White''s calibrated XL 0.25mm values;
+            not individually tested on this spool'
+  overture-pla-chocolate:
+    brand: Overture
+    material: PLA
+    base_material: PLA
+    color_name: Chocolate
+    color_hex: '#57361C'
+    color_measured: false
+    recommended:
+      nozzle_min_c: 190
+      nozzle_max_c: 220
+      bed_min_c: 35
+      bed_max_c: 60
+    physical:
+      diameter_mm: 1.75
+      density_g_cm3: 1.24
+      cost_per_kg: 18.99
+      spool_weight_g: 235.0
+      abrasive: false
+      drying: 45-50°C for 4-6h
+      transmission_distance_mm: null
+    notes: 'Overture Rapid PLA Chocolate; catalog hex #57361C (unmeasured); print settings copied from
+      calibrated Overture PLA White
+
+      [2026-12-16 21:00 indx] Copied Overture White''s calibrated INDX values; not individually tested
+      on this spool
+
+      [2026-12-16 21:00 xl-025] Copied Overture White''s calibrated XL 0.25mm values; not individually
+      tested on this spool'
+    updated_at: 2026-12-16 21:00
+    created_at: 2026-12-16 21:00
+    calibrations:
+      indx:
+        preset_name: Overture PLA Chocolate - INDX
+        base_preset: Overture PLA - INDX
+        base_source: user
+        status: tuned
+        tuned:
+          temperature: 210
+          first_layer_temperature: 215
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.98
+          pressure_advance: 0.03
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 18.0
+          idle_temperature: null
+        history:
+        - at: 2026-12-16 21:00
+          event: init
+          detail: Bootstrapped from Overture PLA - INDX (user)
+        - at: 2026-12-16 21:00
+          event: apply
+          detail: 'temperature: 207 -> 210; first_layer_temperature: 217 -> 215; bed_temperature: 35 ->
+            35; first_layer_bed_temperature: 35 -> 35; extrusion_multiplier: 1.0 -> 0.98; pressure_advance:
+            0.027 -> 0.03; retract_length: 2.0 -> 0.4; retract_speed: None -> 40; max_volumetric_speed:
+            17.0 -> 18.0 | Copied Overture White''s calibrated INDX values; not individually tested on
+            this spool'
+      xl-025:
+        preset_name: Overture PLA Chocolate @XL - Cryo
+        base_preset: Overture PLA @ XL - Cryo
+        base_source: user
+        status: tuned
+        tuned:
+          temperature: 210
+          first_layer_temperature: 215
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.98
+          pressure_advance: 0.06
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 8.3
+          idle_temperature: 70
+        history:
+        - at: 2026-12-16 21:00
+          event: init
+          detail: Bootstrapped from Overture PLA @ XL - Cryo (user)
+        - at: 2026-12-16 21:00
+          event: apply
+          detail: 'temperature: 205 -> 210; first_layer_temperature: 215 -> 215; bed_temperature: 35 ->
+            35; first_layer_bed_temperature: 35 -> 35; extrusion_multiplier: 0.98 -> 0.98; pressure_advance:
+            0.12 -> 0.06; retract_length: 0.8 -> 0.4; retract_speed: None -> 40; max_volumetric_speed:
+            10.0 -> 8.3; idle_temperature: 70 -> 70 | Copied Overture White''s calibrated XL 0.25mm values;
+            not individually tested on this spool'
+  overture-pla-matte-army-green:
+    brand: Overture
+    material: PLA Matte
+    base_material: PLA
+    color_name: Army Green
+    color_hex: '#6E8451'
+    color_measured: false
+    recommended:
+      nozzle_min_c: 190
+      nozzle_max_c: 220
+      bed_min_c: 35
+      bed_max_c: 60
+    physical:
+      diameter_mm: 1.75
+      density_g_cm3: 1.24
+      cost_per_kg: 18.99
+      spool_weight_g: 235.0
+      abrasive: false
+      drying: 45-50°C for 4-6h
+      transmission_distance_mm: null
+    notes: 'Swatch estimate #6E8451 (official Overture catalog #525234; unmeasured); print settings copied
+      from calibrated Overture PLA White
+
+      [2026-12-16 21:00 indx] Copied Overture White''s calibrated INDX values; not individually tested
+      on this spool
+
+      [2026-12-16 21:00 xl-025] Copied Overture White''s calibrated XL 0.25mm values; not individually
+      tested on this spool'
+    updated_at: 2026-12-16 21:00
+    created_at: 2026-12-16 21:00
+    calibrations:
+      indx:
+        preset_name: Overture PLA Matte Army Green - INDX
+        base_preset: Overture PLA - INDX
+        base_source: user
+        status: tuned
+        tuned:
+          temperature: 210
+          first_layer_temperature: 215
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.98
+          pressure_advance: 0.03
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 18.0
+          idle_temperature: null
+        history:
+        - at: 2026-12-16 21:00
+          event: init
+          detail: Bootstrapped from Overture PLA - INDX (user)
+        - at: 2026-12-16 21:00
+          event: apply
+          detail: 'temperature: 207 -> 210; first_layer_temperature: 217 -> 215; bed_temperature: 35 ->
+            35; first_layer_bed_temperature: 35 -> 35; extrusion_multiplier: 1.0 -> 0.98; pressure_advance:
+            0.027 -> 0.03; retract_length: 2.0 -> 0.4; retract_speed: None -> 40; max_volumetric_speed:
+            17.0 -> 18.0 | Copied Overture White''s calibrated INDX values; not individually tested on
+            this spool'
+      xl-025:
+        preset_name: Overture PLA Matte Army Green @XL - Cryo
+        base_preset: Overture PLA @ XL - Cryo
+        base_source: user
+        status: tuned
+        tuned:
+          temperature: 210
+          first_layer_temperature: 215
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.98
+          pressure_advance: 0.06
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 8.3
+          idle_temperature: 70
+        history:
+        - at: 2026-12-16 21:00
+          event: init
+          detail: Bootstrapped from Overture PLA @ XL - Cryo (user)
+        - at: 2026-12-16 21:00
+          event: apply
+          detail: 'temperature: 205 -> 210; first_layer_temperature: 215 -> 215; bed_temperature: 35 ->
+            35; first_layer_bed_temperature: 35 -> 35; extrusion_multiplier: 0.98 -> 0.98; pressure_advance:
+            0.12 -> 0.06; retract_length: 0.8 -> 0.4; retract_speed: None -> 40; max_volumetric_speed:
+            10.0 -> 8.3; idle_temperature: 70 -> 70 | Copied Overture White''s calibrated XL 0.25mm values;
+            not individually tested on this spool'
+  polymaker-pla-matte-pastel-peach:
+    brand: Polymaker
+    material: PLA Matte
+    base_material: PLA
+    color_name: Pastel Peach
+    color_hex: '#F6BF8B'
+    color_measured: false
+    recommended:
+      nozzle_min_c: 200
+      nozzle_max_c: 230
+      bed_min_c: 35
+      bed_max_c: 60
+    physical:
+      diameter_mm: 1.75
+      density_g_cm3: 1.31
+      cost_per_kg: 19.99
+      spool_weight_g: 140.0
+      abrasive: false
+      drying: 45-50°C for 4-6h
+      transmission_distance_mm: null
+    notes: 'Polymaker Panchroma Matte PLA Pastel Peach; catalog hex #F6BF8B (unmeasured); XL 0.25mm settings
+      copied from calibrated Polymaker PLA Matte Peach
+
+      [2026-12-16 21:00 xl-025] Copied Polymaker Matte Peach''s calibrated XL 0.25mm values; not individually
+      tested on this spool'
+    updated_at: 2026-12-16 21:00
+    created_at: 2026-12-16 21:00
+    calibrations:
+      xl-025:
+        preset_name: Polymaker PLA Matte Pastel Peach @XL - Cryo
+        base_preset: Polymaker PolyTerra PLA @XL
+        base_source: vendor
+        status: tuned
+        tuned:
+          temperature: 225
+          first_layer_temperature: 230
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.99
+          pressure_advance: 0.07
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 8.3
+          idle_temperature: 70
+        history:
+        - at: 2026-12-16 21:00
+          event: init
+          detail: Bootstrapped from Polymaker PolyTerra PLA @XL (vendor)
+        - at: 2026-12-16 21:00
+          event: apply
+          detail: 'temperature: 215 -> 225; first_layer_temperature: 225 -> 230; bed_temperature: 35 ->
+            35; first_layer_bed_temperature: 35 -> 35; extrusion_multiplier: 1.0 -> 0.99; pressure_advance:
+            0.08 -> 0.07; retract_length: 0.8 -> 0.4; retract_speed: None -> 40; max_volumetric_speed:
+            17.0 -> 8.3; idle_temperature: 70 -> 70 | Copied Polymaker Matte Peach''s calibrated XL 0.25mm
+            values; not individually tested on this spool'
+      indx:
+        preset_name: Polymaker PLA Matte Pastel Peach - INDX
+        base_preset: Polymaker PLA - INDX
+        base_source: user
+        status: draft
+        tuned:
+          temperature: 207
+          first_layer_temperature: 217
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.98
+          pressure_advance: 0.027
+          retract_length: 0.8
+          retract_speed: null
+          max_volumetric_speed: 17.0
+          idle_temperature: null
+        history:
+        - at: 2026-12-16 21:00
+          event: init
+          detail: Bootstrapped from Polymaker PLA - INDX (user)

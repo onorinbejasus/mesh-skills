@@ -75,12 +75,34 @@ def resolve(kind: str, name: str, _depth: int = 0) -> dict[str, str]:
     return {k: v for k, v in merged.items() if k not in DROP_KEYS}
 
 
+def _user_inherits(kind: str, name: str) -> str:
+    """Return the raw `inherits` parent of a user preset (empty for system presets)."""
+    user = PRUSA_DIR / kind / f"{name}.ini"
+    if not user.exists():
+        return ""
+    raw = _parse_ini(user.read_text(encoding="utf-8"))
+    return raw.get("inherits", "").strip().strip('"')
+
+
+def _quote_cummulative(vals: list[str]) -> str:
+    parts = []
+    for v in vals:
+        v = v.strip()
+        if v:
+            parts.append('"' + v.replace('\\', '\\\\').replace('"', '\\"') + '"')
+        else:
+            parts.append("")
+    return ";".join(parts)
+
+
 def build_config(printer: str, print_preset: str, filaments: list[str],
                  filament_colours: list[str], overrides: dict[str, str] | None = None) -> dict[str, str]:
     """Combine printer + print + one filament per toolhead into a flat config."""
     cfg: dict[str, str] = {}
-    cfg.update(resolve("print", print_preset))
-    cfg.update(resolve("printer", printer))
+    print_cfg = resolve("print", print_preset)
+    printer_cfg = resolve("printer", printer)
+    cfg.update(print_cfg)
+    cfg.update(printer_cfg)
 
     fil = [resolve("filament", f) for f in filaments]
     keys = sorted(set().union(*fil))
@@ -98,6 +120,21 @@ def build_config(printer: str, print_preset: str, filaments: list[str],
         # String vectors are joined with ";", everything else (numbers, bools, enums) with ",".
         is_string = k in STRING_VECTOR_KEYS or any(v.startswith(('"', "#")) for v in vals)
         cfg[k] = (";" if is_string else ",").join(vals)
+
+    # Preserve PrusaSlicer's cumulative inheritance & compatibility vectors so opening a
+    # generated 3MF keeps the printer's vendor (PrusaResearch) and shows all compatible
+    # system & user filament/print presets instead of hiding them as incompatible.
+    for k in FILAMENT_SCALAR_KEYS:
+        cfg.pop(k, None)
+    cfg["inherits_cummulative"] = _quote_cummulative(
+        [_user_inherits("print", print_preset)]
+        + [_user_inherits("filament", f) for f in filaments]
+        + [_user_inherits("printer", printer)]
+    )
+    cfg["compatible_printers_condition_cummulative"] = _quote_cummulative(
+        [print_cfg.get("compatible_printers_condition", "")]
+        + [f.get("compatible_printers_condition", "") for f in fil]
+    )
 
     cfg["filament_colour"] = ";".join(filament_colours)
     cfg["extruder_colour"] = ";".join(filament_colours)

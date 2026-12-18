@@ -1087,6 +1087,196 @@ def cmd_clean_paint(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_audit(a: argparse.Namespace) -> int:
+    """Enlarged macro seam & hidden-bleed audit: finds off-valley bleeds, frayed borders,
+    and stray micro-islands across all angles (including undersides & tops) and renders
+    zoomed-in macro close-ups + a 6-direction overview."""
+    from indx import audit as AU
+
+    src_arg = Path(a.source)
+    src = _find_job_3mf(src_arg)
+    out_dir = Path(a.out) if a.out else (src_arg / "audit" if src_arg.is_dir() else src.parent / f"audit-{src.stem}")
+    rep = AU.audit_3mf(
+        src, out_dir,
+        top_k=a.top, contrast=a.contrast, res=a.res, valley_min_deg=a.valley_min_deg,
+    )
+    s = rep["summary"]
+    print(f"audited {src} ({s['n_faces']:,} faces, height {s['height_mm']} mm): "
+          f"{s['flagged_mm2']} mm² flagged ({s['off_valley_mm2']} off-valley, "
+          f"{s.get('split_panel_mm2', 0.0)} split-panel, "
+          f"{s['frayed_mm2']} frayed, {s['micro_island_mm2']} micro-islands, "
+          f"{s.get('sub_dust_faces', 0):,} sub-tri dust faces ({s.get('sub_dust_mm2', 0.0)} mm²); "
+          f"{s.get('total_components', '?')} color components) -> "
+          f"{s['reported_hotspots']} hotspot(s)")
+    for h in rep["hotspots"]:
+        sp = f"T{h['slot_pair'][0]}<->T{h['slot_pair'][1]}" if h['slot_pair'][0] != h['slot_pair'][1] else f"T{h['slot_pair'][0]}"
+        print(f"  #{h['rank']:2d} [{h['view_label']:9s}] {sp:7s} {h['area_mm2']:5.2f} mm² "
+              f"({h['kind']}) @ {h['center_mm']}")
+    if rep["audit_macro"]:
+        print(f"macro sheet : {rep['audit_macro']}")
+    print(f"6-view map  : {rep['audit_6views']}")
+    if rep.get("audit_cutaways"):
+        print(f"cutaways    : {rep['audit_cutaways']}")
+    return 0
+
+
+def cmd_paint_zoom(a: argparse.Namespace) -> int:
+    """Create a temporary enlarged copy of a painted 3MF (default 2.5x) for easy inspection
+    and finer brush control in PrusaSlicer without touching the printable 3MF."""
+    from indx import audit as AU
+
+    src_arg = Path(a.source)
+    src = _find_job_3mf(src_arg)
+    out = Path(a.out) if a.out else src.with_name(f"{src.stem}-paintzoom-{int(round(a.scale * 100))}pct.3mf")
+    info = AU.make_paint_zoom_3mf(src, out, scale=a.scale, contrast=a.contrast)
+    print(f"wrote {info['out']} ({info['scale']}x enlarged"
+          f"{', high-contrast audit palette' if info['contrast'] else ''})")
+    print(f"paint in PrusaSlicer, save, then copy your paint back with:\n"
+          f"  .venv/bin/python indx_pipeline.py transfer-paint {out} {src} --out <NEW.3mf>")
+    return 0
+
+
+def cmd_transfer_paint(a: argparse.Namespace) -> int:
+    """Transfer exact mmu_segmentation paint (including all sub-triangle detail) from an
+    enlarged paint-zoom 3MF back onto a target printable 3MF without changing scale,
+    orientation, negative volumes, print settings, or M601 pauses."""
+    from indx import audit as AU
+
+    painted = _find_job_3mf(Path(a.painted))
+    target = _find_job_3mf(Path(a.target))
+    out = Path(a.out)
+    info = AU.transfer_paint_3mf(painted, target, out)
+    print(f"transferred paint from {painted.name} -> {out} "
+          f"({info['updated_faces']:,} triangles updated, {info['sub_triangle_faces']:,} sub-triangle faces)")
+    return 0
+
+
+def cmd_snap_seams(a: argparse.Namespace) -> int:
+    """Snap part seams onto exact concave valley floors (PyMaxflow min-cut) and optionally
+    polish smooth color boundaries at sub-triangle resolution (PrusaSlicer TriangleSelector splits)."""
+    from indx import sculpt as SC
+    from indx import seams as SM
+    from indx.threemf import read_project
+
+    src_arg = Path(a.source)
+    src = _find_job_3mf(src_arg)
+    out = Path(a.out)
+    if out.resolve() == src.resolve():
+        raise SystemExit("--out must be a new .3mf path (never overwrite your saved project)")
+
+    pr = read_project(src)
+    mesh = trimesh.Trimesh(pr["vertices"], pr["faces"], process=False)
+    orig = pr["codes"]
+    base = pr["base"]
+
+    face_mask = None
+    if a.shell is not None:
+        sh = SC.shell_labels(mesh)
+        face_mask = sh == a.shell
+        if not face_mask.any():
+            raise SystemExit(f"shell {a.shell} not found (available: 0..{int(sh.max())})")
+
+    true_lab = None
+    state_path = Path(a.state) if a.state else (src_arg / "state.npz" if src_arg.is_dir() else src.parent / "state.npz")
+    if state_path.is_dir():
+        state_path = state_path / "state.npz"
+    if state_path.exists():
+        z = np.load(state_path)
+        if "true_lab" in z and len(z["true_lab"]) == len(mesh.faces):
+            true_lab = z["true_lab"].astype(float)
+            print(f"loaded texture Lab cues from {state_path}")
+
+    prot = _parse_spheres(a.protect)
+    keep_slots = tuple(int(x) for x in a.keep_slots.split(",") if x.strip()) if a.keep_slots else ()
+    spec = SM.SeamSnapSpec(
+        band_mm=a.band,
+        valley_deg=a.valley_deg,
+        valley_min_deg=a.valley_min_deg,
+        w_keep_valley=a.w_keep,
+        min_island_mm2=a.min_island,
+    )
+    codes, info = SM.clean_seams_codes(
+        mesh, orig, base, spec=spec, true_lab=true_lab,
+        subpaint_depth=a.subpaint, subpaint_smooth_iters=a.subpaint_iters,
+        subpaint_crease_deg=a.subpaint_crease,
+        protect_spheres=prot, keep_slots=keep_slots, face_mask=face_mask,
+        preserve_existing_subpaint=not a.no_preserve_subpaint,
+    )
+    si, bi = info["snap"], info["subpaint"]
+    print(f"valley snap: {si['changed_faces']:,} faces ({si['changed_mm2']} mm²) across "
+          f"{si.get('components_solved', 0)} seam band(s)")
+    if a.subpaint > 0:
+        print(f"sub-triangle polish (depth={bi['depth']}): {bi['split_faces']:,} / {bi['candidate_faces']:,} "
+              f"smooth border triangles split")
+    n_patched = SC.patch_3mf_paint(src, out, codes, orig_codes=orig)
+    print(f"wrote {out} ({n_patched:,} triangles updated)")
+    return 0
+
+
+def cmd_audit(a: argparse.Namespace) -> int:
+    """Enlarged macro seam & hidden-bleed audit: finds off-valley bleeds, frayed borders,
+    and stray micro-islands across all angles (including undersides & tops) and renders
+    zoomed-in macro close-ups + a 6-direction overview."""
+    from indx import audit as AU
+
+    src_arg = Path(a.source)
+    src = _find_job_3mf(src_arg)
+    out_dir = Path(a.out) if a.out else (src_arg / "audit" if src_arg.is_dir() else src.parent / f"audit-{src.stem}")
+    rep = AU.audit_3mf(
+        src, out_dir,
+        top_k=a.top, contrast=a.contrast, res=a.res, valley_min_deg=a.valley_min_deg,
+    )
+    s = rep["summary"]
+    print(f"audited {src} ({s['n_faces']:,} faces, height {s['height_mm']} mm): "
+          f"{s['flagged_mm2']} mm² flagged ({s['off_valley_mm2']} off-valley, "
+          f"{s.get('split_panel_mm2', 0.0)} split-panel, "
+          f"{s['frayed_mm2']} frayed, {s['micro_island_mm2']} micro-islands, "
+          f"{s.get('sub_dust_faces', 0):,} sub-tri dust faces ({s.get('sub_dust_mm2', 0.0)} mm²); "
+          f"{s.get('total_components', '?')} color components) -> "
+          f"{s['reported_hotspots']} hotspot(s)")
+    for h in rep["hotspots"]:
+        sp = f"T{h['slot_pair'][0]}<->T{h['slot_pair'][1]}" if h['slot_pair'][0] != h['slot_pair'][1] else f"T{h['slot_pair'][0]}"
+        print(f"  #{h['rank']:2d} [{h['view_label']:9s}] {sp:7s} {h['area_mm2']:5.2f} mm² "
+              f"({h['kind']}) @ {h['center_mm']}")
+    if rep["audit_macro"]:
+        print(f"macro sheet : {rep['audit_macro']}")
+    print(f"6-view map  : {rep['audit_6views']}")
+    if rep.get("audit_cutaways"):
+        print(f"cutaways    : {rep['audit_cutaways']}")
+    return 0
+
+
+def cmd_paint_zoom(a: argparse.Namespace) -> int:
+    """Create a temporary enlarged copy of a painted 3MF (default 2.5x) for easy inspection
+    and finer brush control in PrusaSlicer without touching the printable 3MF."""
+    from indx import audit as AU
+
+    src_arg = Path(a.source)
+    src = _find_job_3mf(src_arg)
+    out = Path(a.out) if a.out else src.with_name(f"{src.stem}-paintzoom-{int(round(a.scale * 100))}pct.3mf")
+    info = AU.make_paint_zoom_3mf(src, out, scale=a.scale, contrast=a.contrast)
+    print(f"wrote {info['out']} ({info['scale']}x enlarged"
+          f"{', high-contrast audit palette' if info['contrast'] else ''})")
+    print(f"paint in PrusaSlicer, save, then copy your paint back with:\n"
+          f"  .venv/bin/python indx_pipeline.py transfer-paint {out} {src} --out <NEW.3mf>")
+    return 0
+
+
+def cmd_transfer_paint(a: argparse.Namespace) -> int:
+    """Transfer exact mmu_segmentation paint (including all sub-triangle detail) from an
+    enlarged paint-zoom 3MF back onto a target printable 3MF without changing scale,
+    orientation, negative volumes, print settings, or M601 pauses."""
+    from indx import audit as AU
+
+    painted = _find_job_3mf(Path(a.painted))
+    target = _find_job_3mf(Path(a.target))
+    out = Path(a.out)
+    info = AU.transfer_paint_3mf(painted, target, out)
+    print(f"transferred paint from {painted.name} -> {out} "
+          f"({info['updated_faces']:,} triangles updated, {info['sub_triangle_faces']:,} sub-triangle faces)")
+    return 0
+
+
 def cmd_mirror_paint(a: argparse.Namespace) -> int:
     """Mirror sub-triangle brush paint from one side of a symmetric 3MF onto the other side."""
     from indx import sculpt as SC
@@ -1604,6 +1794,44 @@ def main() -> int:
     cp.add_argument("--no-symmetry", action="store_true", help="disable symmetric-detail skip check")
     cp.add_argument("--shell", type=int, help="restrict despeckling to one shell id (0 = largest)")
 
+    ss = sub.add_parser("snap-seams", help="snap part seams into concave valley floors and/or sub-triangle smooth borders")
+    ss.add_argument("source", help="saved .3mf or job folder")
+    ss.add_argument("--out", required=True, help="new .3mf path")
+    ss.add_argument("--band", type=float, default=0.75, help="free seam band half-width in mm (default 0.75)")
+    ss.add_argument("--valley-deg", type=float, default=8.0, help="concave dihedral scale in deg (default 8.0)")
+    ss.add_argument("--valley-min-deg", type=float, default=12.0, help="min concave angle to activate valley snapping (default 12.0)")
+    ss.add_argument("--w-keep", type=float, default=0.45, help="keep-current unary anchor near valleys (default 0.45)")
+    ss.add_argument("--min-island", type=float, default=0.15, help="post-snap tiny speck cleanup in mm² (0 = off, default 0.15)")
+    ss.add_argument("--subpaint", type=int, choices=[0, 1, 2, 3], default=3,
+                    help="sub-triangle split depth on border triangles (default 3 = 64 leaves; 2 = 16; 0 = off)")
+    ss.add_argument("--subpaint-iters", type=int, default=5, help="smoothing passes for sub-triangle border field (default 5)")
+    ss.add_argument("--subpaint-crease", type=float, default=35.0, help="crease angle (deg) kept crisp during subpaint (default 35.0)")
+    ss.add_argument("--state", help="optional job folder or state.npz providing texture Lab edge cues")
+    ss.add_argument("--keep-slots", help="comma-separated slot numbers to hard-anchor (never eroded)")
+    ss.add_argument("--protect", action="append", metavar="X,Y,Z,R", help="sphere to leave untouched (repeatable)")
+    ss.add_argument("--shell", type=int, help="restrict to one shell id (0 = largest)")
+    ss.add_argument("--no-preserve-subpaint", action="store_true",
+                    help="allow valley snapping on faces that already carry sub-triangle brush strokes")
+
+    au = sub.add_parser("audit", help="enlarged macro paint audit: find hidden off-valley bleeds & frayed seams across all angles")
+    au.add_argument("source", help="saved .3mf or job folder")
+    au.add_argument("--out", help="output directory for audit_macro.png, audit_6views.png and audit_report.json")
+    au.add_argument("--top", type=int, default=12, help="max zoomed-in hotspots to render (default 12)")
+    au.add_argument("--contrast", action="store_true", help="render with vivid high-contrast audit colors")
+    au.add_argument("--res", type=int, default=420, help="per-panel resolution in px (default 420)")
+    au.add_argument("--valley-min-deg", type=float, default=26.0, help="concave crease threshold in deg (default 26)")
+
+    pz = sub.add_parser("paint-zoom", help="export an enlarged (e.g. 2.5x) painting copy of a 3MF for easier inspection/painting in PrusaSlicer")
+    pz.add_argument("source", help="saved .3mf or job folder")
+    pz.add_argument("--scale", type=float, default=2.5, help="scale multiplier for enlarged painting copy (default 2.5)")
+    pz.add_argument("--contrast", action="store_true", help="swap display palette to high-contrast audit colors while painting")
+    pz.add_argument("--out", help="new .3mf path (default: <stem>-paintzoom-<N>pct.3mf)")
+
+    tp = sub.add_parser("transfer-paint", help="copy exact paint (incl. sub-triangle detail) from an enlarged paint-zoom save back to a printable 3MF")
+    tp.add_argument("painted", help="saved .3mf containing the new paint (any scale or rotation)")
+    tp.add_argument("target", help="target printable .3mf whose scale, pins, settings & pauses stay intact")
+    tp.add_argument("--out", required=True, help="new .3mf path")
+
     mp = sub.add_parser("mirror-paint", help="mirror sub-triangle paint across x on a symmetric 3MF")
     mp.add_argument("source", help="saved .3mf or job folder")
     mp.add_argument("--out", required=True, help="new .3mf path")
@@ -1725,6 +1953,8 @@ def main() -> int:
     return {"settings": cmd_settings, "prepare": cmd_prepare, "inspect": cmd_inspect, "segment": cmd_segment,
             "check": cmd_check, "keep-paint": cmd_keep_paint, "propose": cmd_propose, "cut": cmd_cut,
             "sculpt-panels": cmd_sculpt_panels, "clean-paint": cmd_clean_paint,
+            "snap-seams": cmd_snap_seams,
+            "audit": cmd_audit, "paint-zoom": cmd_paint_zoom, "transfer-paint": cmd_transfer_paint,
             "mirror-paint": cmd_mirror_paint, "add-supports": cmd_add_supports,
             "halftone": cmd_halftone, "remove-bg": cmd_remove_bg}[a.cmd](a)
 

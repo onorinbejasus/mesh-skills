@@ -75,10 +75,14 @@ def process_gcode(
             scale = target / base_retract
 
             if in_wipe and " E-" in line:
-                def _scale_wipe(m: re.Match[str]) -> str:
-                    val = float(m.group(2)) * scale
-                    return f"{m.group(1)}{val:.5f}"
-                new_line = _RE_WIPE_E.sub(_scale_wipe, line)
+                if target <= 1e-6:
+                    # 0.00 mm baseline: strip negative wipe-retract E while keeping XY path valid
+                    new_line = _RE_WIPE_E.sub("", line)
+                else:
+                    def _scale_wipe(m: re.Match[str]) -> str:
+                        val = float(m.group(2)) * scale
+                        return f"{m.group(1)}{val:.5f}"
+                    new_line = _RE_WIPE_E.sub(_scale_wipe, line)
                 if new_line != line:
                     stats["wipes"] += 1
                 out.append(new_line)
@@ -89,17 +93,23 @@ def process_gcode(
                 e_val = float(mp.group(2))
                 # Only scale slicer retractions (negative E <= 1.25 * base_retract, including small post-wipe remainders)
                 if -1.25 * base_retract <= e_val < -0.0001:
-                    new_e = e_val * scale
-                    f_part = f_retract if f_retract else (mp.group(3) or "")
-                    cmt = mp.group(4) or ""
-                    out.append(f"{mp.group(1)}{new_e:.5f}{f_part}{cmt}\n")
+                    if target <= 1e-6:
+                        out.append("; [retract 0.00mm suppressed]\n")
+                    else:
+                        new_e = e_val * scale
+                        f_part = f_retract if f_retract else (mp.group(3) or "")
+                        cmt = mp.group(4) or ""
+                        out.append(f"{mp.group(1)}{new_e:.5f}{f_part}{cmt}\n")
                     stats["retracts"] += 1
                     continue
                 if 0.85 * base_retract <= e_val <= 1.15 * base_retract:
-                    new_e = e_val * scale
-                    f_part = mp.group(3) or ""
-                    cmt = mp.group(4) or ""
-                    out.append(f"{mp.group(1)}{new_e:.5f}{f_part}{cmt}\n")
+                    if target <= 1e-6:
+                        out.append("; [unretract 0.00mm suppressed]\n")
+                    else:
+                        new_e = e_val * scale
+                        f_part = mp.group(3) or ""
+                        cmt = mp.group(4) or ""
+                        out.append(f"{mp.group(1)}{new_e:.5f}{f_part}{cmt}\n")
                     stats["unretracts"] += 1
                     continue
 

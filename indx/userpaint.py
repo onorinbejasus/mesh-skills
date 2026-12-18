@@ -235,6 +235,12 @@ def extract_overrides(project: Path, job_vertices: np.ndarray, job_faces: np.nda
     faces = np.array([(int(a), int(b), int(c)) for a, b, c, _ in tris])
     cu = verts[faces].mean(1); cu -= cu.mean(0)
     cj = job_vertices[job_faces].mean(1); cj -= cj.mean(0)
+    # Normalize uniform scaling (e.g. if the user enlarged the model via `paint-zoom` or in PrusaSlicer
+    # to make tiny seams easier to inspect and paint) before checking alignment / Z-rotation.
+    nu = float(np.linalg.norm(cu))
+    nj = float(np.linalg.norm(cj))
+    if nu > 1e-6 and nj > 1e-6 and abs(nu / nj - 1.0) > 1e-3:
+        cu = cu * (nj / nu)
     if np.abs(cu - cj).max() > 0.01:
         # PrusaSlicer bakes an object's Z rotation (e.g. from `--place-rot`) into the vertices when it
         # saves. Same triangles in the same order, turned: find the proper 2D rotation and compare again.

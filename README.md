@@ -14,10 +14,12 @@ A multi-tool FDM 3D-printing pipeline and agent-skill suite for turning textured
 - **Authoritative hand-paint preservation (`keep-paint`, `inspect`, `segment`, `check`, `propose`)**
   - Never overwrites user-saved `.3mf` files. Extracts exact per-triangle and sub-triangle PrusaSlicer brush strokes into reusable `.npz` overrides (either applied verbatim or tidied as labeling seeds).
   - Close-up mm-grid renders (`inspect`), texture/shape patch segmentation (`segment`), automatic paint quality checks (`check`), and optional GPU-accelerated Grounding DINO + SAM 2.1 feature proposals (`propose` + `tools/gojo_mcp.py` MCP server).
-- **Sculpted-mesh panel & paint tools (`sculpt-panels`, `clean-paint`, `mirror-paint`)**
-  - Segments untextured sculpted models along concave grooves/sharp creases, fills stray pixels inside sculpted outlines while respecting protected spheres and bilateral symmetry, despeckles sub-triangle brush paint, and mirrors paint across symmetric models while patching only changed triangles byte-for-byte.
-- **Smart multi-part cutting (`cut`)**
-  - Splits hard-to-print limbs/heads along low-visibility seams with automatic mirror symmetry, print-bed reorientation, alignment-pin negative volumes (`Ø 2.0 mm` for `1.75 mm` filament), and separate main/parts plates — keeping exact sub-triangle paint intact.
+- **Sculpted-mesh panel, relief-alignment & paint-audit tools (`sculpt-panels`, `clean-paint`, `mirror-paint`, `snap-seams`, `audit`)**
+  - Segments untextured sculpted models along concave grooves/sharp creases, extracts raised sculpted features (eyebrows, eyelashes, embossed lettering) via detrended screened-Poisson bump height (`indx/sculpt.py`), and measures paint-vs-geometry coverage, spill, tip-to-tip span, and L/R symmetry.
+  - Snaps misplaced seams onto concave valley floors with `PyMaxflow` min-cut and applies depth-3 PrusaSlicer sub-triangle border smoothing (`indx/seams.py`, `indx/subpaint.py`).
+  - Runs automated hotspot & floating sub-triangle dust audits (`indx/audit.py`, catching hidden `< 50%` sub-triangle confetti from raw color transfers) and renders fast Embreex orthographic close-ups.
+- **Smart multi-part cutting & smooth backdrop splits (`cut`)**
+  - Splits hard-to-print limbs/heads along low-visibility planar seams with automatic mirror symmetry, print-bed reorientation, editable `NegativeVolume` alignment-pin holes, and separate main/parts plates — plus non-planar RBF seam-following splits (with front-surface air-gap clamping, smoothstep `0.20 mm` interior glue clearance, cyclic-vertex sub-triangle paint preservation, coaxial pins, and cross-printer XL 5T slot remapping for parallel printing).
 - **FDM-native modeled breakaway supports (`add-supports`)**
   - Injects editable, watertight `ModelPart` support volumes directly into a painted `.3mf` while keeping all original vertices, triangles, MMU paint, and PrusaSlicer config byte-for-byte untouched.
   - **`--islands-only` mode:** Uses 2D layer-union slicing to support *only* features that truly start disconnected in mid-air (hanging fangs, mask tips, mouth teeth, dipping wing tips), leaving sloping overhangs open for PrusaSlicer's auto organic supports.
@@ -121,12 +123,12 @@ The unit test suite runs completely hermetically (no printer, GPU, or Blender re
 | `indx/colorize.py` | Mesh loading, subdivision, UV sampling, shading-tolerant CIEDE2000 matching, smoothing, and island cleanup |
 | `indx/supports.py` | FDM modeled supports: 2D mid-air island detection, ribbed pillars, contour fins, X-trusses, and automatic paint-color matching |
 | `indx/cut.py`, `indx/trim.py` | Multi-part cutting with alignment pins, print reorientation, and Z-height top test trims |
-| `indx/sculpt.py`, `indx/details.py`, `indx/segment.py`, `indx/labeling.py` | Sculpted groove-panel segmentation, region edits, graph-cut tidying, and sub-triangle paint cleaning/mirroring |
+| `indx/sculpt.py`, `indx/seams.py`, `indx/details.py`, `indx/segment.py`, `indx/labeling.py` | Sculpted groove-panel segmentation, detrended bump-height pad extraction & shape-alignment checks, valley-floor min-cut seam snapping, region edits, and sub-triangle paint cleaning/mirroring |
 | `indx/threemf.py`, `indx/userpaint.py`, `indx/subpaint.py`, `indx/prusa_profiles.py` | PrusaSlicer 2.x/3.0 `.3mf` I/O, `mmu_segmentation` codec, and preset flattening |
-| `indx/check.py`, `indx/visibility.py`, `indx/propose.py` | Automated paint checks, cavity openness ray-casting, and multi-view AI feature voting |
+| `indx/audit.py`, `indx/check.py`, `indx/visibility.py`, `indx/propose.py` | Paint-hotspot & floating sub-triangle dust audits, automated paint checks, cavity openness ray-casting, and multi-view AI feature voting |
 | `indx/blender_preview.py`, `indx/blender_closeup.py` | Headless Blender preview and mm-grid close-up renderers |
 | `config/` | Printer profiles and loaded filament inventories |
 | `edits/`, `parts/` | Example per-model YAML paint edit and part-check rules |
 | `tools/` | Optional remote GPU segmentation service (`gojo_seg/serve.py`) and MCP server (`gojo_mcp.py`) |
-| `tests/` | Hermetic unit test suite (`54` tests) |
+| `tests/` | Hermetic unit test suite (`77` tests) |
 | `.claude/` | Agent skills (`enhance-paint-details`, `cut-for-printing`, `add-model-supports`) and `job-runner` subagent |

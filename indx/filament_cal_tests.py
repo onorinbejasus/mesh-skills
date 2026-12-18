@@ -237,17 +237,18 @@ def build_pa_tower_mesh(n_bands: int, band_h: float = 5.0, base_h: float = 1.0) 
 
 
 def build_retract_tower_mesh(n_bands: int, band_h: float = 5.0, base_h: float = 1.2) -> trimesh.Trimesh:
-    """Dual-post stringing/retraction calibration tower with 5 mm band collar markers."""
+    """Wide-gap dual-post stringing/retraction tower (41.6 mm open-air jump) with 5 mm collar rings."""
     parts: list[trimesh.Trimesh] = []
-    parts.append(_box(-18.0, 18.0, -6.0, 6.0, 0.0, base_h))
+    # 64x16 mm base plate (fits cleanly inside a single 90x90 mm XL modular bed tile)
+    parts.append(_box(-32.0, 32.0, -8.0, 8.0, 0.0, base_h))
     total_h = n_bands * band_h
-    for sx in (-11.0, 11.0):
-        post = trimesh.creation.cylinder(radius=3.2, height=total_h, sections=24)
+    for sx in (-25.0, 25.0):
+        post = trimesh.creation.cylinder(radius=4.2, height=total_h, sections=28)
         post.apply_translation([sx, 0.0, base_h + total_h * 0.5])
         parts.append(post)
         for i in range(1, n_bands):
             z = base_h + i * band_h
-            ring = trimesh.creation.cylinder(radius=3.40, height=0.45, sections=24)
+            ring = trimesh.creation.cylinder(radius=4.45, height=0.45, sections=28)
             ring.apply_translation([sx, 0.0, z])
             parts.append(ring)
     return _concat(parts)
@@ -528,7 +529,13 @@ def generate_test(
     color_hex = entry.get("color_hex") or "#808080"
     target = FC.get_printer_target(printer)
     bed_w, bed_d = target["bed_size"]
-    bed_cx, bed_cy = bed_w * 0.5, bed_d * 0.5
+    if target["family"] == "XL":
+        # Prusa XL 360x360 modular bed (4x4 grid of 90x90 mm tiles): place single-object
+        # tests centered inside the back-left tile [0..90, 270..360] to heat only 1 tile
+        # and stay close to the rigid rear-left corner / tool docks.
+        bed_cx, bed_cy = 45.0, 315.0
+    else:
+        bed_cx, bed_cy = bed_w * 0.5, bed_d * 0.5
     nozzle = target["nozzle_mm"]
 
     if out_dir is None:
@@ -586,16 +593,25 @@ def generate_test(
 
     elif test_kind == "flow":
         flow_pass = params.get("flow_pass", "coarse")
-        if flow_pass == "fine":
-            deltas = [-4, -2, 0, 2, 4] if target["family"] == "INDX" else [-4, -2, -1, 0, 1, 2, 4]
+        if params.get("flow_pcts"):
+            pcts = [int(p) for p in params["flow_pcts"]]
+            deltas = [p - 100 for p in pcts]
+            flow_pass = "custom"
         else:
-            deltas = [-6, -3, 0, 3, 6] if target["family"] == "INDX" else [-9, -6, -3, 0, 3, 6, 9]
-        pcts = [100 + d for d in deltas]
+            if flow_pass == "fine":
+                deltas = [-4, -2, 0, 2, 4] if target["family"] == "INDX" else [-4, -2, -1, 0, 1, 2, 4]
+            else:
+                deltas = [-6, -3, 0, 3, 6] if target["family"] == "INDX" else [-9, -6, -3, 0, 3, 6, 9]
+            pcts = [100 + d for d in deltas]
 
         # Collision-free sequential coordinates respecting extruder_clearance_radius
         if target["family"] == "INDX":
             # Bed 248x205, clearance_radius=75: quincunx (4 corners + center), all gaps > 94 mm
             coords = [(28.0, 28.0), (220.0, 28.0), (124.0, 102.5), (28.0, 177.0), (220.0, 177.0)]
+        elif len(pcts) <= 5:
+            # Prusa XL back-left 2x2 modular tile quadrant [0..180, 180..360] (heats only 4 tiles):
+            # quincunx with 93.3 mm corner-to-center & 132 mm corner-to-corner clearance (>> 67 mm)
+            coords = [(24.0, 204.0), (156.0, 204.0), (90.0, 270.0), (24.0, 336.0), (156.0, 336.0)]
         else:
             # Bed 360x360, clearance_radius=67: spacious 3-row staggered layout (all gaps > 105 mm)
             coords = [
@@ -684,11 +700,13 @@ def generate_test(
         band_h, base_h = 5.0, 1.0
         mesh = build_pa_tower_mesh(len(pa_vals), band_h=band_h, base_h=base_h)
         objects = [CalObject("PA_Tower_M572", mesh, (bed_cx, bed_cy), extruder=slot)]
+        base_layers = max(3, int(math.ceil(base_h / lh)))
         cfg_overrides.update({
             "perimeters": "2",
             "fill_density": "0%",
             "top_solid_layers": "0",
-            "bottom_solid_layers": "3",
+            "bottom_solid_layers": str(base_layers),
+            "bottom_shell_thickness": f"{base_h:.2f}",
             "seam_position": "rear",
             "external_perimeter_speed": "100" if nozzle >= 0.4 else "60",
             "perimeter_speed": "140" if nozzle >= 0.4 else "80",
@@ -709,8 +727,8 @@ def generate_test(
         ]
 
     elif test_kind == "retract":
-        r_min = float(params.get("retract_min", 0.2))
-        r_max = float(params.get("retract_max", 1.4))
+        r_min = float(params.get("retract_min", 0.0))
+        r_max = float(params.get("retract_max", 1.2))
         r_step = float(params.get("retract_step", 0.2))
         r_speed = int(params.get("retract_speed", 40))
         n_steps = int(round((r_max - r_min) / r_step)) + 1
@@ -723,12 +741,16 @@ def generate_test(
         # Prusa Buddy firmware (XL / CORE One) does not enable Marlin FWRETRACT (G10/M207),
         # so keep real slicer retraction (`G1 E`) + wipe + ramping lift at a known 0.8 mm baseline
         # and embed a marker comment that `retract_postprocess.py` uses to scale each Z band.
+        # Keep real print speeds (no 10 s layer-time throttle down to 11 mm/s!), 0% infill
+        # (solid base via bottom_solid_layers), and seam_position=nearest so every jump launches
+        # straight off a pressurized outer perimeter across the 41.6 mm open-air gap.
         base_cfg_tmp = build_calibration_config(printer, preset_name, slot=slot, color_hex=color_hex)
         vals_csv = ",".join(f"{rv:.2f}" for rv in r_vals)
         spec_comment = (
             f"; FILAMENT_CAL_RETRACT_SPEC base_h={base_h:.2f} band_h={band_h:.2f} "
             f"base_retract={base_retract:.2f} retract_speed={r_speed} values={vals_csv}"
         )
+        base_layers = max(3, int(math.ceil(base_h / lh)))
         cfg_overrides.update({
             "use_firmware_retraction": "0",
             "retract_length": ",".join([f"{base_retract:.2f}"] * target["n_tools"]),
@@ -736,11 +758,20 @@ def generate_test(
             "retract_speed": ",".join([str(r_speed)] * target["n_tools"]),
             "start_gcode": _append_gcode(base_cfg_tmp["start_gcode"], spec_comment),
             "perimeters": "2",
-            "fill_density": "15%",
-            "seam_position": "rear",
+            "fill_density": "0%",
+            "top_solid_layers": "0",
+            "bottom_solid_layers": str(base_layers),
+            "bottom_shell_thickness": f"{base_h:.2f}",
+            "seam_position": "nearest",
+            "external_perimeter_speed": "110" if nozzle >= 0.4 else "70",
+            "perimeter_speed": "140" if nozzle >= 0.4 else "85",
+            "small_perimeter_speed": "110" if nozzle >= 0.4 else "70",
+            "slowdown_below_layer_time": ",".join(["1"] * target["n_tools"]),
+            "fan_always_on": ",".join(["1"] * target["n_tools"]),
         })
         card_lines.append(
-            f"Native slicer retraction (`G1 E` + wipe + ramping lift) scaled per band via `retract_postprocess.py`, speed = **{r_speed} mm/s**."
+            f"Native slicer retraction (`G1 E` + wipe + ramping lift) scaled per band via `retract_postprocess.py`, "
+            f"speed = **{r_speed} mm/s**, **41.6 mm** open-air gap at realistic perimeter speeds (`{'110' if nozzle >= 0.4 else '70'} mm/s`)."
         )
         card_lines.append("")
         card_lines.append("| Band | Z range (mm) | Retract Length (mm) |")
@@ -749,12 +780,19 @@ def generate_test(
             z0 = base_h + i * band_h
             z1 = z0 + band_h
             verify_patterns.append(f"; RETRACT_BAND {i + 1}: {rv:.2f}mm")
-            card_lines.append(f"| {i + 1} | {z0:.1f}–{z1:.1f} | **`{rv:.2f} mm`** |")
-        verify_patterns.append(f"G1 E{r_vals[0]:.5f}")
-        verify_patterns.append(f"G1 E{r_vals[-1]:.5f}")
+            note = " *(control baseline)*" if rv <= 1e-6 else ""
+            card_lines.append(f"| {i + 1} | {z0:.1f}–{z1:.1f} | **`{rv:.2f} mm`**{note} |")
+        if r_vals[0] <= 1e-6:
+            verify_patterns.append("; [retract 0.00mm suppressed]")
+            if len(r_vals) > 1 and r_vals[1] > 1e-6:
+                verify_patterns.append(f"G1 E{r_vals[1]:.5f}")
+        else:
+            verify_patterns.append(f"G1 E{r_vals[0]:.5f}")
+        if r_vals[-1] > 1e-6:
+            verify_patterns.append(f"G1 E{r_vals[-1]:.5f}")
         card_lines += [
             "",
-            "**How to choose:** Pick the **lowest** retraction length where stringing between the two posts disappears cleanly (over-retracting on Nextruder/INDX causes pitting/clogs).",
+            "**How to choose:** Band 1 (`0.00 mm`) should visibly string/ooze to confirm sensitivity. Pick the **lowest** retraction length where stringing between the two posts disappears cleanly (over-retracting on Nextruder/INDX causes pitting/clogs).",
             f"**Apply result:** `.venv/bin/python tools/filament_cal.py apply {fid} --printer {printer} --retract-length <BEST> --retract-speed {r_speed}`",
         ]
 
@@ -794,11 +832,13 @@ def generate_test(
             card_lines.append(f"| {i + 1} | {z0:.1f}–{z1:.1f} | **`{q:.1f}`** | {spd:.0f} | `{q * 0.85:.1f}` |")
 
         objects = [CalObject("MVS_Tower", mesh, (bed_cx, bed_cy), extruder=slot, layer_overrides=layer_overrides)]
+        base_layers = max(3, int(math.ceil(base_h / lh)))
         cfg_overrides.update({
             "perimeters": "2",
             "fill_density": "0%",
             "top_solid_layers": "0",
-            "bottom_solid_layers": "3",
+            "bottom_solid_layers": str(base_layers),
+            "bottom_shell_thickness": f"{base_h:.2f}",
             "seam_position": "rear",
             "external_perimeter_extrusion_width": f"{ew:.2f}",
             "perimeter_extrusion_width": f"{ew:.2f}",
@@ -1024,11 +1064,13 @@ def generate_multi_test(
             verify_patterns.append(f"M572 S{pa:.4f}")
             card_lines.append(f"| {i + 1} | {z0:.1f}–{z1:.1f} | **`{pa:.4f}`** |")
         pa_gcode = "\n".join(pa_clauses) + "\n{endif}"
+        base_layers = max(3, int(math.ceil(base_h / lh)))
         cfg_overrides.update({
             "perimeters": "2",
             "fill_density": "0%",
             "top_solid_layers": "0",
-            "bottom_solid_layers": "3",
+            "bottom_solid_layers": str(base_layers),
+            "bottom_shell_thickness": f"{base_h:.2f}",
             "seam_position": "rear",
             "external_perimeter_speed": "100" if nozzle >= 0.4 else "60",
             "perimeter_speed": "140" if nozzle >= 0.4 else "80",
@@ -1037,8 +1079,8 @@ def generate_multi_test(
 
     elif test_kind == "retract":
         # Compact 19.0 mm dual-post retraction towers (6 bands x 3.0 mm + 1.0 mm base = 19.0 mm < 21 mm)
-        r_min = float(params.get("retract_min", 0.2))
-        r_max = float(params.get("retract_max", 1.2))
+        r_min = float(params.get("retract_min", 0.0))
+        r_max = float(params.get("retract_max", 1.0))
         r_step = float(params.get("retract_step", 0.2))
         r_speed = int(params.get("retract_speed", 40))
         n_steps = int(round((r_max - r_min) / r_step)) + 1
@@ -1047,7 +1089,7 @@ def generate_multi_test(
         band_h = round(min(3.0, 19.0 / max(1, len(r_vals))), 2)
         base_retract = 0.8
 
-        coords = [(100.0, 180.0), (260.0, 180.0), (100.0, 75.0), (260.0, 75.0), (180.0, 285.0)][:n_spools]
+        coords = [(95.0, 180.0), (265.0, 180.0), (95.0, 75.0), (265.0, 75.0), (180.0, 285.0)][:n_spools]
         for (fid, slot, entry, _), xy in zip(spools, coords):
             mesh = build_retract_tower_mesh(len(r_vals), band_h=band_h, base_h=base_h)
             objects.append(CalObject(f"Retract_S{slot}_{entry['color_name']}", mesh, xy, extruder=slot))
@@ -1057,6 +1099,7 @@ def generate_multi_test(
             f"; FILAMENT_CAL_RETRACT_SPEC base_h={base_h:.2f} band_h={band_h:.2f} "
             f"base_retract={base_retract:.2f} retract_speed={r_speed} values={vals_csv}"
         )
+        base_layers = max(3, int(math.ceil(base_h / lh)))
         cfg_overrides.update({
             "use_firmware_retraction": "0",
             "retract_length": ",".join([f"{base_retract:.2f}"] * target["n_tools"]),
@@ -1064,10 +1107,20 @@ def generate_multi_test(
             "retract_speed": ",".join([str(r_speed)] * target["n_tools"]),
             "start_gcode": _append_gcode(base_cfg_tmp["start_gcode"], spec_comment),
             "perimeters": "2",
-            "fill_density": "15%",
-            "seam_position": "rear",
+            "fill_density": "0%",
+            "top_solid_layers": "0",
+            "bottom_solid_layers": str(base_layers),
+            "bottom_shell_thickness": f"{base_h:.2f}",
+            "seam_position": "nearest",
+            "external_perimeter_speed": "110" if nozzle >= 0.4 else "70",
+            "perimeter_speed": "140" if nozzle >= 0.4 else "85",
+            "small_perimeter_speed": "110" if nozzle >= 0.4 else "70",
+            "slowdown_below_layer_time": ",".join(["1"] * target["n_tools"]),
+            "fan_always_on": ",".join(["1"] * target["n_tools"]),
         })
-        card_lines.append(f"Native `G1 E` + wipe retraction scaled per 3 mm band (speed = **{r_speed} mm/s**).")
+        card_lines.append(
+            f"Native `G1 E` + wipe retraction scaled per 3 mm band (speed = **{r_speed} mm/s**, 41.6 mm gap at realistic perimeter speeds)."
+        )
         card_lines.append("")
         card_lines.append("| Band (bottom → top) | Z range (mm) | Retract Length (mm) |")
         card_lines.append("|---:|---:|---:|")
@@ -1075,9 +1128,16 @@ def generate_multi_test(
             z0 = base_h + i * band_h
             z1 = z0 + band_h
             verify_patterns.append(f"; RETRACT_BAND {i + 1}: {rv:.2f}mm")
-            card_lines.append(f"| {i + 1} | {z0:.1f}–{z1:.1f} | **`{rv:.2f} mm`** |")
-        verify_patterns.append(f"G1 E{r_vals[0]:.5f}")
-        verify_patterns.append(f"G1 E{r_vals[-1]:.5f}")
+            note = " *(control)*" if rv <= 1e-6 else ""
+            card_lines.append(f"| {i + 1} | {z0:.1f}–{z1:.1f} | **`{rv:.2f} mm`**{note} |")
+        if r_vals[0] <= 1e-6:
+            verify_patterns.append("; [retract 0.00mm suppressed]")
+            if len(r_vals) > 1 and r_vals[1] > 1e-6:
+                verify_patterns.append(f"G1 E{r_vals[1]:.5f}")
+        else:
+            verify_patterns.append(f"G1 E{r_vals[0]:.5f}")
+        if r_vals[-1] > 1e-6:
+            verify_patterns.append(f"G1 E{r_vals[-1]:.5f}")
 
     elif test_kind == "mvs":
         # Compact 20.0 mm MVS towers (8 bands x 2.4 mm + 0.8 mm base = 20.0 mm < 21 mm clearance)
@@ -1113,11 +1173,13 @@ def generate_multi_test(
             mesh = build_mvs_tower_mesh(len(q_vals), band_h=band_h, base_h=base_h)
             objects.append(CalObject(f"MVS_S{slot}_{entry['color_name']}", mesh, xy, extruder=slot, layer_overrides=layer_overrides))
 
+        base_layers = max(3, int(math.ceil(base_h / lh)))
         cfg_overrides.update({
             "perimeters": "2",
             "fill_density": "0%",
             "top_solid_layers": "0",
-            "bottom_solid_layers": "3",
+            "bottom_solid_layers": str(base_layers),
+            "bottom_shell_thickness": f"{base_h:.2f}",
             "seam_position": "rear",
             "external_perimeter_extrusion_width": f"{ew:.2f}",
             "perimeter_extrusion_width": f"{ew:.2f}",

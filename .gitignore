@@ -28,3 +28,7 @@ overrides/
 *.bgcode
 *.npy
 *.npz
+
+# potetos-for-everyone:begin
+.potetos/
+# potetos-for-everyone:end

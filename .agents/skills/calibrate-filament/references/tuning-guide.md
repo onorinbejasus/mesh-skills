@@ -59,9 +59,10 @@ Tests Buddy firmware Pressure Advance (`M572 S<val>`) across horizontal 5 mm ban
 
 ## 4. Retraction / Stringing (`--test retract`, native `G1 E`)
 
-Because Prusa Buddy firmware (XL / CORE One) does not enable Marlin's `FWRETRACT` (`G10`/`M207`), this tower keeps authentic slicer retraction (`G1 E`), wipe-while-retracting, and ramping Z-lift, scaling every retract/wipe/unretract proportionally per 5 mm band from `0.2` to `1.4 mm` via `tools/retract_postprocess.py` when sliced to `.bgcode` with `tools/filament_cal.py upload <FILE>.3mf --printer <PRINTER> --slice-only`. *(Opening/slicing the raw `.3mf` directly in PrusaSlicer GUI skips post-processing and leaves every band at `0.8 mm`.)*
+Because Prusa Buddy firmware (XL / CORE One) does not enable Marlin's `FWRETRACT` (`G10`/`M207`), this tower keeps authentic slicer retraction (`G1 E`), wipe-while-retracting, and ramping Z-lift, scaling every retract/wipe/unretract proportionally per 5 mm band from `0.0` (control baseline) to `1.2 mm` across a wide `41.6 mm` open-air gap at realistic perimeter speeds (`70 mm/s` on `0.25 mm`, `110 mm/s` on `0.4 mm`, `0%` infill, `nearest` seam) via `tools/retract_postprocess.py` when sliced to `.bgcode` with `tools/filament_cal.py upload <FILE>.3mf --printer <PRINTER> --slice-only`. *(Opening/slicing the raw `.3mf` directly in PrusaSlicer GUI skips post-processing and leaves every band at `0.8 mm`.)*
 
 ### What to inspect
+- **Band 1 (`0.00 mm` control):** Should visibly string/ooze across the `41.6 mm` gap to confirm the test is actually stressing retraction.
 - Pick the **shortest** retraction length where stringing between the two posts drops to zero (or a single wispy hair that wipes off).
 - **When every band (`0.2 mm` and up) is completely clean:** Pick **`0.4 mm`** rather than the `0.2 mm` minimum. The test tower's posts sit close together, and longer real-world print travels need that extra margin.
 - **Direct-drive caution (Nextruder / INDX):** Most dry PLA needs only `0.4 – 0.8 mm` (rarely > `1.0 mm`; PETG `0.6 – 1.2 mm`). Excessive retraction pulls molten filament into the cold break, causing micro-pitting after travels or heat-creep clogs!
@@ -94,5 +95,6 @@ Ramps volumetric flow rate cleanly band-by-band (`8 -> 26 mm³/s` on INDX HF0.4;
 ## 7. Multi-Tool & Cryo Plate Tips (INDX & XL)
 
 - **BiQu Cryo bed temps:** Keep PLA at `35 °C` (60 °C causes PLA to weld aggressively or lose Cryo grip!). Keep PETG around `50–60 °C`. Never use glue stick on Cryo; wash with warm dish soap & water if adhesion drops.
+- **XL back-left corner placement:** Single-object calibration prints on the XL default to `(45, 315)` — centered inside the back-left `90×90 mm` modular bed tile (`[0..90, 270..360]`) — so only one bed tile heats and prints stay near the rigid rear-left corner and tool docks.
 - **XL multi-tool `idle_temperature`:** Default `70 °C` on XL Cryo presets prevents parked nozzles from oozing onto multicolor prints (especially with wipe tower OFF on `xl-025`). If a filament suffers first-extrusion under-extrusion after tool swaps, try raising `--idle-temp 140` or `150`.
 - **INDX HF0.4:** Remember `start_filament_gcode` carries `M573 R` alongside `M572 S...` — `tools/filament_cal.py apply` preserves it automatically.

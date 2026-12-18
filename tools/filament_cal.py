@@ -95,6 +95,8 @@ def cmd_generate(args: argparse.Namespace) -> int:
         params["temp_step"] = args.temp_step
     if args.flow_pass:
         params["flow_pass"] = args.flow_pass
+    if getattr(args, "flow_pcts", None):
+        params["flow_pcts"] = [int(x.strip()) for x in args.flow_pcts.split(",") if x.strip()]
     if args.pa_min is not None:
         params["pa_min"] = args.pa_min
     if args.pa_max is not None:
@@ -166,6 +168,8 @@ def cmd_generate_multi(args: argparse.Namespace) -> int:
     params = {}
     if args.flow_pass:
         params["flow_pass"] = args.flow_pass
+    if getattr(args, "flow_pcts", None):
+        params["flow_pcts"] = [int(x.strip()) for x in args.flow_pcts.split(",") if x.strip()]
     if args.pa_min is not None:
         params["pa_min"] = args.pa_min
     if args.pa_max is not None:
@@ -363,6 +367,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--temp-max", type=int, default=None)
     s.add_argument("--temp-step", type=int, default=None)
     s.add_argument("--flow-pass", choices=["coarse", "fine"], default="coarse")
+    s.add_argument("--flow-pcts", default=None, help="Explicit comma-separated flow percentages (e.g. 97,98,99,100,101)")
     s.add_argument("--pa-min", type=float, default=None)
     s.add_argument("--pa-max", type=float, default=None)
     s.add_argument("--pa-step", type=float, default=None)
@@ -383,6 +388,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--out", default=None)
     s.add_argument("--slice", action="store_true")
     s.add_argument("--flow-pass", choices=["coarse", "fine"], default="coarse")
+    s.add_argument("--flow-pcts", default=None, help="Explicit comma-separated flow percentages (e.g. 97,98,99,100,101)")
     s.add_argument("--pa-min", type=float, default=None)
     s.add_argument("--pa-max", type=float, default=None)
     s.add_argument("--pa-step", type=float, default=None)

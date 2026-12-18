@@ -35,6 +35,8 @@ Its time estimate ignores reheats: XL tool changes preheat the next tool ahead (
 (70 in the user's presets; it overrides `standby_temperature_delta`) mostly affects the first extrusion after a swap.
 When spools move between slots, jobs painted earlier keep the old slot numbers: `cut --printer xl-025
 --remap 1=3,2=4` (old=new) moves the paint, brush detail included (`userpaint.remap_code`).
+For PrusaSlicer 2.9 CLI stats on INDX (which defaults to `.bgcode`), pass `binary_gcode=0` in a temp `.ini`, and pass `--layer-height` explicitly whenever overriding a `.3mf`'s embedded profile height.
+Parallel 2-printer splits: when a model separates into a `<= 5`-color flat-backed backdrop/plaque and a 6–8-color main subject (e.g., `chibi-duo-christmas-2026`: 5-color flat-back tree + 7-color kids), remap the backdrop onto `xl-025` (keeping existing XL spools like `T4` Black in place via `remap_code`) and run both printers in parallel (`21h 28m -> ~13h 25m` wall-clock, zero supports on the flat backdrop).
 
 ## Layout
 - `config/filaments.yaml`: what is loaded in INDX slots 1–8 (real spool color + PrusaSlicer filament preset). Ask the user to update it when spools change; don't guess.
@@ -108,6 +110,13 @@ shell flat at a print height, keeps what's below minus everything that printed (
 shell has pinched edges that manifold3d refuses), paints from the plate's own faces and flips each piece cut-face
 down. The user sands the print's ragged edge to the same height and glues. `showrepair.py` renders them in place.
 
+**Sculpted-pad alignment, sub-triangle dust & underside lessons** (2026-12-15/16, `chibi-duo-christmas-2026`):
+- **Sculpted relief alignment (`indx/sculpt.py`):** `local_bump_height` (detrended screened-Poisson + IRLS quadratic background removal, avoiding spherical-forehead shrinkage), `extract_sculpted_pad` (pass `smooth_mask` continuous across excluded holes like sclera/iris), `measure_shape_alignment` (coverage/spill/span), and `check_pair_symmetry` prevent systematically under-colored sculpted brows, lashes, and embossed text. Always verify with Clay | Diff (`RED=Miss GRN=Match CYN=Spill`) | Paint renders.
+- **Embossed/debossed text (`2026` medallion):** Fit a local quadratic surface to the flat background disc, topologically lock the outer raised rim and enclosed inner counters (e.g., raised islands inside `0`/`6`), run a concave-valley graph cut down the digit sidewalls, and apply depth-3 `subpaint_seams` (`83.9% -> 99.8%` coverage). Never restore raw Meshy `v1` codes over a previously polished feature, always mask `subpaint_seams` back via `np.where(target_mask, new_sub, prev_codes)`, and run a per-region regression diff guard on every rebuild.
+- **Floating sub-triangle dust (`indx/audit.py` Check #5):** Raw Meshy `color-transfer.3mf` files hide thousands of `< 50%` sub-triangle confetti faces invisible to dominant-slot checks; Check #5 flags any sub-tri face with a minor slot (`>= 1.5%`) absent from its 1-ring vertex neighbors' dominant slots.
+- **Four recurring blind spots from user `v8` hand-paint diffs:** (1) overhanging **upper-eyelid undersides** between lash ridge and eyeball need dark lash fill and upward-tilted below-eye inspection views; (2) **limb-on-clothing contact undersides** (hands/arms on sweaters/pants) need low upward-looking underside renders; (3) **bangs/hair sidewall pulls** must stop strictly above the forehead concave crease, with `±60°` three-quarter hairline checks; (4) never use coarse axis-aligned boxes to recolor features (they stamp onto adjacent hair/tree) — use connected components, concave cuts, or `extract_sculpted_pad`.
+- **Sandbox rendering:** Headless Blender can segfault inside the sandbox; pure-Python Embreex raycasting (`indx.audit._render_sub_ortho`) renders exact sub-triangle paint cleanly in seconds.
+
 ## The user's hand painting is authoritative
 The user may repaint in PrusaSlicer and save over a job's 3MF. **Never overwrite that.** `prepare`
 refuses to write into a job folder whose 3MF changed since it wrote it (sha256 in report.json). `indx_pipeline.py
@@ -169,6 +178,12 @@ models get mirrored cut pairs. `--detach`/`--find` take the smallest piece holdi
 cuts another cut made redundant. Split, open Meshy meshes work: touching shells count as one solid
 (`contact_links`), loose shells under 50 mm² ride with the main part, and loops over open edges are skipped.
 Tested on roar and on the kneeling figurine (`jobs/manfig-120mm-xl-cut-ai`, where cutting gains little).
+- **Non-planar smooth seam-following splits (flat-backed relief/backdrop separation, `chibi-duo-christmas-2026-150mm-indx-v9-split-v2`):** When a foreground subject meets a flat-backed relief along a curved 3D crease (e.g., 4,548-edge loop whose `Y` varies 15 mm top-to-bottom), planar cuts chop either the backdrop or the subject's back. Instead:
+  1. Fit a smooth RBF heightfield `Y(x, z)` to the exact color-crease loop and cut with `manifold3d` booleans.
+  2. **Front-of-backdrop clamp:** Clamp the cutter back surface `YY <= Y_front_backdrop - 0.15 mm` across every front-facing backdrop triangle on a `0.25 mm` grid. Without this clamp, the spline bridges open air gaps behind ears/hair curls and grabs jagged backdrop fins (`41.68 -> 0.38 mm²`, `0.0 mm³` loose fragments).
+  3. **Smoothstep interior glue clearance:** Keep `0.00 mm` gap at the outer perimeter rim seam and smoothly recess the interior mating cap by `0.20 mm` (`0.6–3.2 mm` inward) so parts seat flush without binding.
+  4. **Cyclic vertex alignment for sub-triangle paint:** `manifold3d` cyclically rotates `(v0, v1, v2)` on ~80% of untouched triangles, which would rotate PrusaSlicer `mmu_segmentation` quadtree splits by 120°. Roll each matched face's vertex indices back to the original `(v0, v1, v2)` order before copying/remapping sub-triangle codes.
+  5. **Coaxial `NegativeVolume` pin holes + printable pins:** Build `Ø2.5 mm` cylinders along the assembly slide axis in the shared pre-transform frame, apply each part's rotation/shift, and print `Ø2.25 mm` chamfered pins `1.5 mm` shorter than total socket depth so pins never bottom out.
 
 ## Getting models from Meshy
 Use the `meshy-3d-printing` skill. This pipeline only needs a **textured GLB**:
@@ -192,3 +207,12 @@ with the user before spending.
 - Meshy textures can have lighting baked in; shadows can map to a darker filament.
 - The preview render looks a bit desaturated next to the real filament colors. Judge colors in PrusaSlicer.
 - Supports and orientation are not set. The user handles those in PrusaSlicer.
+
+<!-- potetos-for-everyone:begin -->
+## potetos-for-everyone
+
+For non-trivial engineering work, use the Agent Skill at `.agents/skills/poteto-mode/SKILL.md`.
+It routes the task to a playbook, loads supporting skills progressively, prefers simple changes,
+and requires evidence against the real artifact. Canonical skills are adapted from Lauren Tan's pstack.
+If native skill discovery is unavailable, read that SKILL.md and its selected playbook manually.
+<!-- potetos-for-everyone:end -->

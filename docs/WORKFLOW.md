@@ -91,6 +91,16 @@ PY inspect jobs/NAME --center=0,-10,177 --size 10 --section "y>-9" --panels pain
 ```
 Use `--center=` with `=` when the first number is negative.
 
+### Macro paint audit & enlarged painting (`audit` / `paint-zoom` / `transfer-paint`)
+Small bleeds on undersides, strap creases, and recessed joints are easy to miss at print scale and jump out immediately when enlarged:
+```bash
+PY audit jobs/NAME                                           # scans 100% of faces (incl. top/undersides), writes audit_macro.png & audit_6views.png
+PY audit path/to/model.3mf --contrast                        # vivid high-contrast colors so dark-on-dark bleeds stand out
+PY paint-zoom path/to/model.3mf --scale 2.5                  # writes a 2.5x enlarged copy for easy inspection & finer brush control in PrusaSlicer
+PY transfer-paint model-paintzoom-250pct.3mf model.3mf --out model-v2.3mf   # copies exact sub-triangle paint back onto the printable 3MF (keeps scale, pins & M601 pauses!)
+```
+`keep-paint` also handles uniformly scaled saves automatically.
+
 ## 3. Rules (Claude writes these)
 For features the texture or shape does carry (eyes, mouths, logos, pale brows, cavities):
 - `edits/MODEL-150mm.yaml`: targeted region edits (`--edits FILE`)
@@ -205,6 +215,7 @@ PY settings jobs/NAME --out jobs/NAME-bust --keep-above 100
 # sculpted / hand-painted 3MFs (patches paint in-place; keeps printer config and untouched brush strokes):
 PY sculpt-panels SAVED.3mf --out panels.npy --groove-deg 12 --crease-deg 30 --dilate 7
 PY clean-paint SAVED.3mf --out CLEAN.3mf --regions panels.npy --despeck 0.5 --keep-slots 1
+PY snap-seams SAVED.3mf --out SNAPPED.3mf --band 0.75 --subpaint 3       # valley-floor min-cut + depth-3 sub-triangle polish
 PY mirror-paint SAVED.3mf --out MIRRORED.3mf --from left --mirror-x 0
 # FDM modeled breakaway supports (ribbed pillars, contour fins, X-trusses; keeps paint byte for byte):
 PY add-supports jobs/NAME --out jobs/NAME-sup --islands-only         # only true mid-air starting islands (pair with PrusaSlicer auto-supports)

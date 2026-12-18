@@ -21,6 +21,8 @@ Dial in new filaments cleanly before using them in multicolor projects. **A huma
 
 BiQu Cryo bed defaults applied automatically unless overridden with `--bed-temp`: PLA `35 °C`, PETG `55 °C`, TPU/FLEX `35 °C`, ABS/ASA `95 °C`.
 
+On Prusa XL (`xl-025`, `xl-04`), single-object calibration prints default to the **back-left modular bed tile** (`(45, 315)` inside `[0..90, 270..360]`) so only 1 heatbed tile heats and travel from the rear docks stays short.
+
 ---
 
 ## Stage 1 — Intake (Capture Spool Details)

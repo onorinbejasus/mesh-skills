@@ -20,6 +20,6 @@ printer:
 slots:
   1: { name: "Cyan PLA", color: "#317AB9", preset: "Sunlu PLA @XL - Cryo", loaded: true }
   2: { name: "Magenta PLA", color: "#C54A76", preset: "Sunlu PLA Magenta @XL - Cryo", loaded: true }
-  3: { name: "Yellow PLA", color: "#FFF564", preset: "Sunlu PLA Yellow @XL - Cryo", loaded: true }
+  3: { name: "Peach PLA", color: "#ECA967", preset: "Polymaker PLA Matte Peach @XL - Cryo", loaded: true }
   4: { name: "Black PLA", color: "#1E1F20", preset: "Elegoo PLA @XL - Cryo", loaded: true }
   5: { name: "White PLA", color: "#F4F4EC", preset: "Overture PLA White @XL - Cryo", loaded: true }
