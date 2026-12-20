@@ -304,6 +304,59 @@ def merge_hand_zone(mesh, new_labels: np.ndarray, base_labels: np.ndarray,
     }
 
 
+def merge_save(mesh, onto: np.ndarray, saved: np.ndarray, written: np.ndarray, drop: np.ndarray | None = None,
+               zone_mm: float = 2.0) -> tuple[np.ndarray, np.ndarray, dict]:
+    """Merge a user's save into a newer version of the job it was painted on. All three code arrays are
+    explicit codes (`explicit_code`, the object default made explicit), so equal codes mean equal paint.
+
+    hand paint = faces where `saved` differs from `written` (what the save was painted on, earlier hand
+    paint included); faces in `drop` (accidental fills) are discarded; the kept strokes go onto `onto`,
+    and within `zone_mm` of them `merge_hand_zone` puts back what the strokes were painted against.
+    Returns (merged codes, kept-stroke mask, info). Faces outside the strokes and zone keep `onto`."""
+    hand = np.asarray(saved) != np.asarray(written)
+    dropped = hand & drop if drop is not None else np.zeros(len(hand), bool)
+    keep = hand & ~dropped
+    merged = np.asarray(onto).copy()
+    merged[keep] = saved[keep]
+    painted_on = np.where(keep, saved, written)
+    merged, zinfo = merge_hand_zone(mesh, merged, painted_on, np.flatnonzero(keep), radius_mm=zone_mm)
+    A = mesh.area_faces
+    changed = merged != np.asarray(onto)
+    info = {"hand_faces": int(keep.sum()), "hand_mm2": round(float(A[keep].sum()), 1),
+            "hand_split_faces": int(sum(len(s) > 2 for s in saved[keep])),
+            "dropped_faces": int(dropped.sum()), "dropped_mm2": round(float(A[dropped].sum()), 1),
+            "zone_faces_reverted": zinfo["reverted_faces"], "zone_mm2_reverted": zinfo["reverted_mm2"],
+            "changed_outside_zone_and_strokes": int((changed & ~keep).sum()) - zinfo["reverted_faces"]}
+    return merged, keep, info
+
+
+def suspect_fills(mesh, hand: np.ndarray, saved_codes: np.ndarray, saved_labels: np.ndarray,
+                  written_labels: np.ndarray, min_mm2: float = 20.0) -> list[dict]:
+    """Connected areas of hand paint (`hand` faces) over `min_mm2` painted one color with no brush detail:
+    possible accidental bucket fills (Bosnia v6: the mountain tops filled green). Only lists them; the
+    caller decides what to drop. `saved_codes` are explicit codes (solid = 1-2 hex digits)."""
+    from scipy import sparse
+    from scipy.sparse.csgraph import connected_components
+    a, b = mesh.face_adjacency.T
+    same = hand[a] & hand[b] & (saved_labels[a] == saved_labels[b])
+    n = len(hand)
+    _, comp = connected_components(sparse.coo_matrix((np.ones(int(same.sum())), (a[same], b[same])), shape=(n, n)),
+                                   directed=False)
+    A, c = mesh.area_faces, mesh.triangles_center
+    out = []
+    idx = np.flatnonzero(hand)
+    for k in np.unique(comp[idx]):
+        f = idx[comp[idx] == k]
+        area = float(A[f].sum())
+        if area < min_mm2 or any(len(s) > 2 for s in saved_codes[f]):
+            continue
+        frm = {int(s): round(float(A[f][written_labels[f] == s].sum()), 1) for s in np.unique(written_labels[f])}
+        out.append({"to": int(saved_labels[f[0]]), "mm2": round(area, 1), "from": frm,
+                    "center_mm": ((c[f] * A[f, None]).sum(0) / area).round(1).tolist(),
+                    "z_range": [round(float(c[f, 2].min()), 1), round(float(c[f, 2].max()), 1)]})
+    return sorted(out, key=lambda r: -r["mm2"])
+
+
 def _split_per_slot(val: str) -> tuple[list[str], str]:
     """Split a PrusaSlicer per-slot value (quoted ';'-list or plain ';'/',' list) and return (items, sep)."""
     v = val.strip()

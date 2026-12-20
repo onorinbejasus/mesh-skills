@@ -40,7 +40,7 @@ Parallel 2-printer splits: when a model separates into a `<= 5`-color flat-backe
 
 ## Layout
 - `config/printers/*.yaml`: active printer profiles & loaded spools (`indx.yaml`, `xl-025.yaml`; previous layouts in `config/printers/history/`). Ask the user to update when spools change; don't guess. `config/filament_library.yaml` holds calibrated spool specs.
-- `indx_pipeline.py`: main CLI (`prepare`, `inspect`, `segment`, `propose`, `keep-paint`, `check`, `cut`, `settings`, `audit`, `paint-zoom`, `transfer-paint`, `sculpt-panels`, `clean-paint`, `snap-seams`, `mirror-paint`, `add-supports`, `halftone`, `remove-bg`, `layer-tools`, `gcode-face`, `dashboard`, `scan-sheet`, `scan-measure`).
+- `indx_pipeline.py`: main CLI (`prepare`, `inspect`, `segment`, `propose`, `keep-paint`, `check`, `cut`, `settings`, `audit`, `paint-zoom`, `transfer-paint`, `sculpt-panels`, `clean-paint`, `snap-seams`, `mirror-paint`, `add-supports`, `halftone`, `remove-bg`, `layer-tools`, `gcode-face`, `layer-saver`, `fold-edges`, `merge-save`, `engraved-text`, `dashboard`, `scan-sheet`, `scan-measure`).
 - `indx/colorize.py`: load, orient, scale, subdivide, sample texture, k-means color regions, filament choice, smoothing, island cleanup.
 - `indx/regionpaint.py`, `indx/outline.py`, `indx/meshrefine.py`, `indx/paint_metrics.py`: relative sculpted-line detection, shading-blotch merge, crease-aware graph cut, sub-nozzle thin cleanup, solo-layer tool-change pruning (`merge_layer_savers`), sliver bisection, and sculpt-driven eye/mouth-cavity painting.
 - `indx/clean_seams.py`, `indx/seams.py`, `indx/sculpt.py`, `indx/audit.py`: anti-aliasing bridge suppression, Gaussian sub-triangle projection, valley-floor min-cut seam snapping, detrended bump-height pads, and macro/floating-dust audits.
@@ -102,6 +102,8 @@ Use the `enhance-paint-details` skill (`.claude/skills/enhance-paint-details/SKI
   (merges low-contrast solo-layer specks, `indx/regionpaint.py`). Depth-based engraved text + G-code verification:
   `indx/engrave.py` (`layer-tools`, `gcode-face`). User-save zone merge & slot preset check/restore: `indx/userpaint.py`
   (`keep-paint` warns on preset drift; `settings --restore-slots SLOTS --from-config FILE` restores them).
+  The same steps run on any painted 3MF as commands that write a new file with only changed triangles
+  (`indx/paintfile.py`, `regionpaint.clean_regions_tiled`, `userpaint.merge_save`; docs/WORKFLOW.md stage 3).
 - **Second pass:** `prepare` runs `indx/check.py` on every job: written expectations (`checks:` in the
   parts file) plus generic warnings (specks and slivers everywhere; jags and straight box-edge cuts
   inside parts and around strokes). Specks smaller than the nozzle can draw are merged first.

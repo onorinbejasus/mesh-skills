@@ -358,3 +358,82 @@ def merge_layer_savers(mesh: trimesh.Trimesh, labels: np.ndarray, slot_l: dict[i
     out[f] = enc[comp[f]]
     return out, {"merged": int(sel.sum()), "merged_mm2": round(float(area[sel].sum()), 2),
                  "solo_layers_saved": int(solo_saved), "pieces": details}
+
+
+def fold_holds(mesh: trimesh.Trimesh, labels: np.ndarray, hold: np.ndarray | None = None,
+               keep_edges_of: tuple[int, ...] = (), min_piece_mm2: float = 40.0,
+               backdrop: np.ndarray | None = None, backdrop_share: float = 0.95,
+               backdrop_reach_mm: float = 3.0) -> np.ndarray:
+    """Faces clean_regions_tiled must not move, for a whole-model weak-texture pass:
+    `hold` (features, lettering, base, logos: the caller's regions), faces touching a `keep_edges_of`
+    slot (skin: faces, brows and mouths keep their outlines), pieces under min_piece_mm2, and the
+    backdrop's own pattern: pieces at least backdrop_share inside the `backdrop` faces stay unless
+    within backdrop_reach_mm of a figure piece (without this, a weak data term turns a painted
+    backdrop's small tan and gray patches into its main color)."""
+    lab = np.asarray(labels)
+    n = len(lab)
+    user = hold if hold is not None else np.zeros(n, bool)
+    A, c = mesh.area_faces, mesh.triangles_center
+    k, comp = components(mesh, lab)
+    area = np.bincount(comp, weights=A, minlength=k)
+    out = user | (area[comp] < min_piece_mm2)
+    if keep_edges_of:
+        a, b = mesh.face_adjacency.T
+        keep = np.isin(lab, list(keep_edges_of))
+        out[a[keep[b]]] = True
+        out[b[keep[a]]] = True
+    if backdrop is not None and backdrop.any():
+        wall = (np.bincount(comp, weights=A * backdrop, minlength=k) >= backdrop_share * area)[comp]
+        fig = np.flatnonzero(~wall & ~user)
+        wp = np.flatnonzero(wall)
+        near = np.zeros(n, bool)
+        if len(fig) and len(wp):
+            near[wp] = cKDTree(c[fig]).query(c[wp], distance_upper_bound=backdrop_reach_mm, workers=-1)[0] < backdrop_reach_mm
+        out |= wall & ~near
+    return out
+
+
+def clean_regions_tiled(mesh: trimesh.Trimesh, labels: np.ndarray, slot_l: dict[int, float],
+                        slots: list[int] | None = None, hold: np.ndarray | None = None,
+                        spec: RegionSpec | None = None, tile_mm: float = 30.0, step_mm: float = 28.0,
+                        origin: tuple[float, float] | None = None, log=None) -> tuple[np.ndarray, dict]:
+    """clean_regions over a whole model in overlapping x-z tiles, two passes offset by half a step
+    (a tile's cut edge is held fixed, so the second pass frees what the first held).
+
+    With a weak data term (RegionSpec(band_mm=3, w_data=0.3)) garment edges move onto the sculpted folds:
+    Meshy bakes its texture from outside, so undersides and crevices get a guessed color 1-2 mm off the
+    fold. At the default w_data 6 an edge is only smoothed where the texture put it. Only faces of
+    `slots` (default: all) take part; `hold` faces (see fold_holds) never change."""
+    sp = spec or RegionSpec(band_mm=3.0, w_data=0.3)
+    lab = np.asarray(labels).astype(np.int64).copy()
+    before = lab.copy()
+    c = mesh.triangles_center
+    hold = hold if hold is not None else np.zeros(len(lab), bool)
+    slots = list(np.unique(lab)) if slots is None else list(slots)
+    x0, z0 = origin if origin is not None else (np.floor(c[:, 0].min()) - 6.0, np.floor(c[:, 2].min()) - 6.0)
+    xs = np.arange(x0, c[:, 0].max(), step_mm)
+    zs = np.arange(z0, c[:, 2].max(), step_mm)
+    total, tiles = 0.0, 0
+    for off in (0.0, step_mm / 2):
+        for tx in xs + off:
+            for tz in zs + off:
+                box = (c[:, 0] > tx) & (c[:, 0] < tx + tile_mm) & (c[:, 2] > tz) & (c[:, 2] < tz + tile_mm)
+                idx = np.flatnonzero(box & np.isin(lab, slots))
+                if len(idx) < 100 or len(np.unique(lab[idx])) < 2:
+                    continue
+                sub = mesh.submesh([idx], append=True)
+                e = sub.edges_sorted[trimesh.grouping.group_rows(sub.edges_sorted, require_count=1)]
+                vrim = np.zeros(len(sub.vertices), bool)
+                vrim[e.ravel()] = True
+                new, info = clean_regions(sub, lab[idx], slot_l, spec=sp, fixed=vrim[sub.faces].any(1) | hold[idx])
+                lab[idx] = new
+                total += info["changed_mm2"]
+                tiles += 1
+        if log:
+            log(f"pass offset {off:g}: {tiles} tiles, cumulative changed {total:.1f} mm²")
+    ch = lab != before
+    pairs: dict[tuple[int, int], float] = {}
+    for o, n_ in set(zip(before[ch].tolist(), lab[ch].tolist())):
+        pairs[(o, n_)] = round(float(mesh.area_faces[ch & (before == o) & (lab == n_)].sum()), 1)
+    return lab, {"tiles": tiles, "changed_mm2": round(float(mesh.area_faces[ch].sum()), 1),
+                 "by_pair": dict(sorted(pairs.items(), key=lambda t: -t[1]))}

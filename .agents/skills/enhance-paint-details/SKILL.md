@@ -318,23 +318,25 @@ Lessons from `chibi-duo-christmas-2026` (2026-12-15/16):
   4. **Never stamp coarse axis-aligned boxes** onto features (they hit adjacent hair/props); always use connected components, concave-groove cuts, or `extract_sculpted_pad`.
 
 ## Print-time cleanup, merging the user's saves, engraved text (Bosnia, 2026-12-19)
-Stage scripts in `jobs/_bosnia/v5/` (`step_f_hat.py` to `step_i_text.py`, `merge_hand.py`, `gcode_face.py`).
+Each step is a command for any painted 3MF: it writes a new file, rewriting only changed triangles
+(docs/WORKFLOW.md stage 3).
 The user approved the results: "Looks much better!", and only a few manual fixes after them.
 - **Tool changes follow colors per layer, not painted area.** A small piece that is the only one of its
   color on a layer costs two swaps on every layer it spans. Merge pieces under 30 mm² that add their color
-  to 3 or more layers into the surrounding color (`regionpaint.merge_layer_savers` or `prepare --prune-layers`).
+  to 3 or more layers into the surrounding color (`prepare --prune-layers`, or `layer-saver` on a saved 3MF).
   Exempt eye and mouth features, lettering, and high-contrast drawn details (|ΔL*| >= 40 against the surrounding
   color). Without that exemption the first run erased all four eyebrows. Count tool changes per 10 mm band
   (`indx_pipeline.py layer-tools`) to see where they come from before cutting color.
 - **Move clothing edges into the sculpted folds with a weak texture term.** `regionpaint.clean_regions` at the
   default `w_data` only smooths an edge where Meshy put it. At `w_data 0.3` the edge moves into the fold,
   which fixed blue wedges on a hijab's underside, where Meshy's texture is a guess. Run it in overlapping
-  tiles and hold the backdrop's own pattern, the base, logos, skin edges and pieces under 40 mm². A first
-  run without those holds erased most of the mountains' tan and gray and bloated the base letters.
-- **Merge a user's save in three steps.**
+  tiles and hold the backdrop's own pattern, the base, logos, skin edges and pieces under 40 mm² (`fold-edges`
+  `--hold`, `--keep-edges`, `--backdrop`). A first run without those holds erased most of the mountains' tan
+  and gray and bloated the base letters.
+- **Merge a user's save in three steps** (`merge-save SAVED --written WHAT_IT_WAS_PAINTED_ON --onto NEWER`).
   1. Diff the save against everything the job wrote, including earlier hand paint (`keep-paint` / `userpaint.extract_overrides`).
-  2. Drop accidents. A fill that turned a whole region one color with no brush detail is one; say what
-     you dropped.
+  2. Drop accidents (`--drop REGION`). A fill that turned a whole region one color with no brush detail is
+     one (they are listed); say what you dropped.
   3. Within 2 mm of the user's strokes, take their save over any automatic fix made since (`userpaint.merge_hand_zone`).
      Copying only the faces they changed left white gaps and a tan blob beside their strokes.
 
@@ -343,7 +345,7 @@ The user approved the results: "Looks much better!", and only a few manual fixes
   mistake (orange, with the wrong temperatures, for a blue shirt). `keep-paint` now checks for slot preset drift,
   and `settings --restore-slots SLOTS --from-config FILE` (or `userpaint.restore_slot_settings`) restores a slot
   while keeping deliberate changes (layer height, brim, infill, seams); always say what you restored.
-- **Engraved text: paint from depth, with the edge at half the engraving depth** (`indx/engrave.py: paint_engraved_text`).
+- **Engraved text: paint from depth, with the edge at half the engraving depth** (`engraved-text --box ...`).
   1. Measure depth behind a robust cubic fit of the base front.
   2. Draw the letters on a 25 µm image, keeping only pieces that connect to a letter floor.
   3. Paint the text area at 16 pieces per face.

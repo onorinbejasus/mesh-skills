@@ -10,6 +10,7 @@ from PIL import Image
 
 from indx import engrave as EG
 from indx import userpaint as UP
+from indx.threemf import mmu_code
 from tests.test_regionpaint import sheet
 
 
@@ -51,6 +52,35 @@ class EngravedText(unittest.TestCase):
             if len(code) > 2:
                 shares = UP.decode(str(code), 4)
                 self.assertTrue(set(shares).issubset({4, 6}))
+
+
+    def test_extent_sets_grid_and_base_slot_sets_unpainted_code(self):
+        # A 6 x 1 mm bar engraved 1 mm into a plaque; region chosen by a box, as engraved-text does.
+        def depth_fn(x, z):
+            return np.where((np.abs(x) < 3) & (np.abs(z) < 0.5), 1.0, 0.0)
+
+        m = sheet(depth_fn, size=10.0, h=0.2)
+        V = m.vertices.copy()
+        m.vertices = np.column_stack([V[:, 0], V[:, 2], V[:, 1]])
+        c = m.triangles_center
+        reg = (np.abs(c[:, 0]) < 4.5) & (np.abs(c[:, 2]) < 4.5)
+        kw = dict(bg_slot=4, text_slot=6, px_mm=0.05)
+        fi, s_box, c_box, _ = EG.paint_engraved_text(m, reg, extent=(-4.5, 4.5, -4.5, 4.5), **kw)
+        # no extent = the region's vertex bounds
+        vi = np.unique(m.faces[fi])
+        vb = (m.vertices[vi, 0].min(), m.vertices[vi, 0].max(), m.vertices[vi, 2].min(), m.vertices[vi, 2].max())
+        _, _, c_def, _ = EG.paint_engraved_text(m, reg, **kw)
+        _, _, c_vb, _ = EG.paint_engraved_text(m, reg, extent=vb, **kw)
+        self.assertTrue(np.array_equal(c_def, c_vb))
+        bar = (np.abs(c[fi, 0]) < 2.6) & (np.abs(c[fi, 2]) < 0.3)
+        self.assertTrue((s_box[bar] == 6).all())
+        self.assertTrue((s_box[np.abs(c[fi, 2]) > 1.0] == 4).all())
+        # background faces are '' only when the background is the object's default extruder
+        self.assertTrue((c_box[s_box == 4] == "").sum() > 0)
+        _, s_b2, c_b2, _ = EG.paint_engraved_text(m, reg, extent=(-4.5, 4.5, -4.5, 4.5), base_slot=2, **kw)
+        pure_bg = np.array([cd == mmu_code(4) for cd in c_b2])
+        self.assertTrue(pure_bg.sum() > 0)
+        self.assertFalse(any(cd == "" for cd in c_b2))
 
 
 class GcodeAudit(unittest.TestCase):

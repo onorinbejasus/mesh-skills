@@ -124,6 +124,23 @@ For features the texture or shape does carry (eyes, mouths, logos, pale brows, c
 - Crease-aware cleanup & layer pruning in `prepare`: `--clean-regions` removes low-contrast shading blotches, snaps boundaries onto sculpted lines (`indx/regionpaint.py`), and removes sub-nozzle fringes before `features:` runs; `--prune-layers` merges small low-contrast pieces (`<= 30 mm²`) that uniquely add a color to `>= 3` print layers (exempting `|ΔL*| >= 40` drawn details, features, and hand paint).
 - Restoring an accidentally changed filament slot preset in a PrusaSlicer save without touching other edits: `PY settings SAVED.3mf --out jobs/NEW --restore-slots 7 --from-config jobs/OLD/config.ini`.
 
+### Print-time cleanup, merging saves, lettering on any painted 3MF
+These read a job or any painted 3MF (the user's saves too) and write a new `--out` file, rewriting only the
+triangles whose paint changed; they refuse to overwrite an existing file. REGION is `box=X0,X1,Y0,Y1,Z0,Z1`
+(`inf` allowed), `sphere=X,Y,Z,R`, `below=Z`, `above=Z` or `mask=FILE.npy`, joined with `&` to intersect.
+```bash
+PY layer-saver SAVED.3mf --out NEW.3mf --exempt sphere=X,Y,Z,R      # --prune-layers for an existing 3MF (hand paint stays exempt via --exempt)
+PY fold-edges NEW.3mf --out NEW2.3mf --keep-edges 3 --hold mask=features.npy --hold below=10.8 --backdrop mask=backdrop.npy
+                                                                    # garment edges onto sculpted folds (tiled, w_data 0.3)
+PY merge-save SAVED.3mf --written jobs/OLD/OLD.3mf --onto jobs/NEW/NEW.3mf --out MERGED.3mf [--drop REGION] [--hand-out overrides/M.npz]
+                                                                    # diff vs written, list accidental fills, drop, 2 mm zone
+PY engraved-text NEW.3mf --out TEXT.3mf --box=-25,26,-inf,-27,0.3,9.6 --letters 6 --background 4 [--drop-above 9]
+                                                                    # lettering from depth, edge at half depth, 16 pieces/face
+```
+`merge-save` backs the save up to `manual/`, prints one-color fills without brush detail as possible accidents
+(it drops only what `--drop` names), and reports faces changed outside the strokes and zone (should be 0).
+`--written` may also be a prepare job folder. Judge lettering on the slice with `gcode-face`.
+
 Rule files are tied to the model and height. A different `--height` needs new coordinates.
 
 ## 3b. AI suggestions (optional, uses gojo)

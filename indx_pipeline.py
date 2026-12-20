@@ -1190,6 +1190,174 @@ def cmd_gcode_face(a: argparse.Namespace) -> int:
     return 0
 
 
+def _region_help() -> str:
+    return ("box=X0,X1,Y0,Y1,Z0,Z1 (inf allowed), sphere=X,Y,Z,R, below=Z, above=Z or mask=FILE.npy "
+            "(bool per face, or face indices); '&' intersects")
+
+
+def _slot_l(paint, printer: str | None) -> dict[int, float]:
+    """L* per slot from a printer inventory (name in config/printers/ or a .yaml path), else the project's colors."""
+    from indx import paintfile as PF
+    inv = None
+    if printer:
+        inv = Path(printer) if printer.endswith(".yaml") else ROOT / "config/printers" / f"{printer}.yaml"
+    return PF.lightness(PF.slot_colors(paint, inv))
+
+
+def cmd_layer_saver(a: argparse.Namespace) -> int:
+    """`prepare --prune-layers` for any painted 3MF: merge small pieces that alone put their color on layers."""
+    from indx import paintfile as PF
+    from indx import regionpaint as RP
+    paint = PF.load(_find_job_3mf(Path(a.source)))
+    lh = a.layer_height or float(paint.config.get("layer_height") or 0.2)
+    lab, info = RP.merge_layer_savers(paint.mesh, paint.labels, _slot_l(paint, a.printer), layer_height=lh,
+                                      max_mm2=a.max_mm2, min_solo_layers=a.min_layers, min_delta_l=a.contrast,
+                                      fixed=PF.regions_mask(paint.mesh, a.exempt))
+    for r in info["pieces"]:
+        print(f"  T{r['slot']} {r['area_mm2']:5.1f} mm² at {r['center_mm']} alone on {r['solo_layers']} layers -> T{r['to']}")
+    print(f"layer savers: {info['merged']} pieces ({info['merged_mm2']} mm²), {info['solo_layers_saved']} solo layers "
+          f"at {lh:g} mm")
+    n = PF.write(paint, Path(a.out), PF.relabeled_codes(paint, lab))
+    print(f"wrote {a.out} ({n:,} triangles repainted)")
+    return 0
+
+
+def cmd_fold_edges(a: argparse.Namespace) -> int:
+    """Move garment edges onto the sculpted folds: tiled weak-texture clean_regions with holds."""
+    from indx import paintfile as PF
+    from indx import regionpaint as RP
+    paint = PF.load(_find_job_3mf(Path(a.source)))
+    mesh = paint.mesh
+    keep_edges = tuple(int(s) for s in a.keep_edges.split(",")) if a.keep_edges else ()
+    slots = ([int(s) for s in a.slots.split(",")] if a.slots
+             else [int(s) for s in np.unique(paint.labels) if int(s) not in keep_edges])
+    backdrop = PF.region_mask(mesh, a.backdrop) if a.backdrop else None
+    hold = RP.fold_holds(mesh, paint.labels, PF.regions_mask(mesh, a.hold), keep_edges, a.min_piece, backdrop,
+                         backdrop_reach_mm=a.backdrop_reach)
+    print(f"holding {mesh.area_faces[hold].sum():.0f} of {mesh.area_faces.sum():.0f} mm²; slots {slots}", flush=True)
+    origin = None
+    if a.origin:
+        origin = tuple(float(v) for v in a.origin.split(","))
+        if len(origin) != 2:
+            raise SystemExit("--origin takes X,Z")
+    lab, info = RP.clean_regions_tiled(mesh, paint.labels, _slot_l(paint, a.printer), slots, hold,
+                                       RP.RegionSpec(band_mm=a.band, w_data=a.w_data), a.tile, a.step, origin,
+                                       log=lambda m: print("  " + m, flush=True))
+    print(f"fold edges: {info['tiles']} tiles, changed {info['changed_mm2']} mm²")
+    for (o, n_), mm2 in list(info["by_pair"].items())[:10]:
+        print(f"  T{o}->T{n_}: {mm2} mm²")
+    n = PF.write(paint, Path(a.out), PF.relabeled_codes(paint, lab))
+    print(f"wrote {a.out} ({n:,} triangles repainted)")
+    return 0
+
+
+def _written_codes(src: Path):
+    """What a save was painted on, as (explicit codes, labels, Paint or None): a 3MF, or a prepare job folder
+    (its labels plus the exact hand paint its overrides carried)."""
+    from indx import paintfile as PF
+    if src.is_dir() and (src / "report.json").exists():
+        state = D.load_state(src)
+        codes = np.array([mmu_code(int(s)) for s in state["face_slot"]], dtype=object)
+        report = json.loads((src / "report.json").read_text())
+        for f in (report.get("overrides") or {}).get("files") or []:
+            ov = UP.load_overrides(Path(f), state["mesh"].vertices, state["mesh"].faces)
+            for i, cd in zip(ov["faces"], ov["codes"]):
+                codes[int(i)] = str(cd)                       # keep-paint stores explicit codes
+        return codes, np.asarray(state["face_slot"]), None
+    paint = PF.load(_find_job_3mf(src))
+    return paint.normalized(), paint.labels, paint
+
+
+def cmd_merge_save(a: argparse.Namespace) -> int:
+    """Diff a user's save against what it was painted on, drop named accidents, merge onto a newer version.
+
+    1. hand paint = faces whose saved code differs from what was written (earlier hand paint included);
+    2. `--drop` regions discard accidents (one-color fills without brush detail are listed as candidates);
+    3. the kept strokes go on top, and within `--zone` mm of them the save's base wins over automatic fixes
+       made since (`userpaint.merge_hand_zone`). Nothing else changes."""
+    from indx import paintfile as PF
+    saved_path = Path(a.saved)
+    saved = PF.load(saved_path)
+    backup = ROOT / "manual" / f"{saved_path.stem}_{time.strftime('%Y-%m-%d_%H%M%S')}.3mf"
+    backup.parent.mkdir(exist_ok=True)
+    backup.write_bytes(saved_path.read_bytes())
+    print(f"backed up the save -> {backup}")
+    written, written_labels, written_paint = _written_codes(Path(a.written))
+    snorm = saved.normalized()
+    if len(snorm) != len(written):
+        raise SystemExit(f"the save has {len(snorm)} triangles, --written {len(written)}: different mesh")
+    mesh = saved.mesh
+    hand = snorm != written
+    print(f"the save differs from what was written on {hand.sum():,} faces ({mesh.area_faces[hand].sum():.1f} mm²)")
+    for r in UP.suspect_fills(mesh, hand, snorm, saved.labels, written_labels, a.fill_mm2):
+        print(f"  possible accidental fill: {r['mm2']} mm² -> T{r['to']} (from {r['from']}) at {r['center_mm']}, "
+              f"z {r['z_range'][0]}-{r['z_range'][1]}, no brush detail")
+    onto = PF.load(_find_job_3mf(Path(a.onto))) if a.onto else written_paint
+    if onto is None and a.out:
+        raise SystemExit("--out needs --onto (a 3MF to write into) when --written is a job folder")
+    if onto is not None and len(onto.codes) != len(snorm):
+        raise SystemExit(f"--onto has {len(onto.codes)} triangles, the save {len(snorm)}: different mesh")
+    before = onto.normalized() if onto is not None else written
+    merged, keep, info = UP.merge_save(mesh, before, snorm, written, PF.regions_mask(mesh, a.drop), a.zone)
+    print(f"kept {info['hand_faces']:,} hand-painted faces ({info['hand_mm2']} mm², {info['hand_split_faces']:,} with "
+          f"brush detail); dropped {info['dropped_faces']:,} ({info['dropped_mm2']} mm²)")
+    if a.hand_out:
+        if Path(a.hand_out).exists():
+            raise SystemExit(f"{a.hand_out} exists: pick a new overrides file (it may hold earlier hand paint)")
+        idx = np.flatnonzero(keep)
+        np.savez_compressed(a.hand_out, faces=idx.astype(np.int32), slot=saved.labels[idx].astype(np.int16),
+                            codes=np.array([str(c) for c in snorm[idx]]),
+                            fingerprint=UP.mesh_fingerprint(saved.vertices, saved.faces), as_seeds=np.array(False))
+        print(f"hand paint -> {a.hand_out} (overrides format: prepare --overrides)")
+    if onto is None or not a.out:
+        return 0
+    print(f"within {a.zone:g} mm of the strokes, {info['zone_faces_reverted']:,} faces ({info['zone_mm2_reverted']} mm²) "
+          f"went back to what the save was painted against; changed elsewhere: {info['changed_outside_zone_and_strokes']}")
+    solid = mmu_code(onto.base)
+    codes = onto.codes.copy()
+    for i in np.flatnonzero(merged != before):
+        codes[i] = "" if merged[i] == solid else merged[i]
+    n = PF.write(onto, Path(a.out), codes)
+    print(f"wrote {a.out} ({n:,} triangles repainted)")
+    return 0
+
+
+# which way engraved text faces -> (depth axis, +1 if deeper engraving increases that coordinate)
+_TEXT_VIEWS = {"front": (1, 1.0), "back": (1, -1.0), "left": (0, 1.0), "right": (0, -1.0), "top": (2, -1.0)}
+
+
+def cmd_engraved_text(a: argparse.Namespace) -> int:
+    """Paint engraved lettering inside --box from the sculpt's depth (`engrave.paint_engraved_text`)."""
+    from indx import engrave as EG
+    from indx import paintfile as PF
+    paint = PF.load(_find_job_3mf(Path(a.source)))
+    box = [float(v) for v in a.box.split(",")]
+    if len(box) != 6:
+        raise SystemExit("--box takes X0,X1,Y0,Y1,Z0,Z1")
+    region = PF.region_mask(paint.mesh, "box=" + a.box)
+    axis, inward = _TEXT_VIEWS[a.view]
+    ua, va = [ax for ax in (0, 1, 2) if ax != axis]
+    extent = (box[2 * ua], box[2 * ua + 1], box[2 * va], box[2 * va + 1])
+    if not np.all(np.isfinite(extent)):
+        raise SystemExit("--box must be finite along the text's two in-plane axes")
+    faces, slots, codes, info = EG.paint_engraved_text(
+        paint.mesh, region, a.background, a.letters, depth_axis=axis, inward_sign=inward, edge_mm=a.edge,
+        core_mm=a.core, hole_mm2=a.hole, top_cutoff=a.drop_above, sub_depth=a.depth, extent=extent,
+        base_slot=paint.base)
+    A = paint.mesh.area_faces[faces]
+    was = A[paint.labels[faces] == a.letters].sum()
+    print(f"letters: {info['letter_pieces']} of {info['total_depth_pieces']} deep pieces, {info['letter_area_mm2']} mm²; "
+          f"{info['faces']:,} faces, {info['split_faces']:,} split; T{a.letters} {info['text_area_mm2']} mm² "
+          f"(was {was:.1f}); changed {A[slots != paint.labels[faces]].sum():.1f} mm²")
+    if a.codes_out:
+        np.savez_compressed(a.codes_out, faces=faces, slot=slots, codes=codes)
+    new = paint.codes.copy()
+    new[faces] = codes
+    n = PF.write(paint, Path(a.out), new)
+    print(f"wrote {a.out} ({n:,} triangles repainted)")
+    return 0
+
+
 def cmd_dashboard(a: argparse.Namespace) -> int:
     """Build an interactive offline HTML print & spool-swap dashboard (`REVIEW.html` / `CUT.html`)."""
     import tempfile
@@ -2170,6 +2338,60 @@ def main() -> int:
     gf.add_argument("--scale", type=int, default=40, help="pixels per mm (default 40)")
     gf.add_argument("--layer-height", type=float, default=None, help="layer height in mm (auto-read from .3mf)")
 
+    ls = sub.add_parser("layer-saver", help="prepare --prune-layers for any painted 3MF: merge pieces alone on layers")
+    ls.add_argument("source", help="job folder or .3mf")
+    ls.add_argument("--out", required=True, help="new .3mf")
+    ls.add_argument("--max-mm2", type=float, default=30.0)
+    ls.add_argument("--min-layers", type=int, default=3, help="merge when alone on at least this many layers")
+    ls.add_argument("--contrast", type=float, default=40.0, help="keep pieces this much darker/lighter (L*) than "
+                    "their surroundings: brows, drawn lines")
+    ls.add_argument("--layer-height", type=float, help="default: the project's layer_height")
+    ls.add_argument("--exempt", action="append", metavar="REGION",
+                    help="never merge here (eyes, mouths, lettering, hand paint): " + _region_help() + "; repeatable")
+    ls.add_argument("--printer", help="spool colors from config/printers/NAME.yaml or a .yaml path (default: the project's)")
+    fe = sub.add_parser("fold-edges", help="move garment edges onto the sculpted folds (tiled weak-texture cleanup)")
+    fe.add_argument("source", help="job folder or .3mf")
+    fe.add_argument("--out", required=True, help="new .3mf")
+    fe.add_argument("--slots", help="slots whose edges may move (default: all but --keep-edges)")
+    fe.add_argument("--keep-edges", help="slots whose edges never move, e.g. skin: '3'")
+    fe.add_argument("--hold", action="append", metavar="REGION", help="faces that never change (features, base, "
+                    "logos, lettering): " + _region_help() + "; repeatable")
+    fe.add_argument("--backdrop", metavar="REGION", help="a painted backdrop: its pattern stays except within "
+                    "--backdrop-reach of the figure")
+    fe.add_argument("--backdrop-reach", type=float, default=3.0)
+    fe.add_argument("--min-piece", type=float, default=40.0, help="pieces under this (mm²) stay")
+    fe.add_argument("--w-data", type=float, default=0.3, help="texture weight (6 = only smooth where it is)")
+    fe.add_argument("--band", type=float, default=3.0, help="mm from an edge that may change")
+    fe.add_argument("--tile", type=float, default=30.0)
+    fe.add_argument("--step", type=float, default=28.0)
+    fe.add_argument("--origin", help="X,Z of the first tile (default: model min - 6 mm)")
+    fe.add_argument("--printer", help="spool colors from config/printers/NAME.yaml or a .yaml path (default: the project's)")
+    ms = sub.add_parser("merge-save", help="merge a user's saved paint into a newer version (diff, drop, 2 mm zone)")
+    ms.add_argument("saved", help="the user's saved .3mf (backed up to manual/, never changed)")
+    ms.add_argument("--written", required=True, help="what the save was painted on: that 3MF as written, or a "
+                    "prepare job folder")
+    ms.add_argument("--onto", help="newer version to merge into (default: --written)")
+    ms.add_argument("--drop", action="append", metavar="REGION", help="hand paint to discard (an accidental fill): "
+                    + _region_help() + "; repeatable")
+    ms.add_argument("--zone", type=float, default=2.0, help="mm around kept strokes where the save's view wins (0 = off)")
+    ms.add_argument("--fill-mm2", type=float, default=20.0, help="list one-color fills without brush detail over this")
+    ms.add_argument("--out", help="new .3mf")
+    ms.add_argument("--hand-out", help="also write the kept hand paint as an overrides .npz (prepare --overrides)")
+    et = sub.add_parser("engraved-text", help="paint engraved lettering from the sculpt's depth (16 pieces per face)")
+    et.add_argument("source", help="job folder or .3mf")
+    et.add_argument("--out", required=True, help="new .3mf")
+    et.add_argument("--box", required=True, help="X0,X1,Y0,Y1,Z0,Z1 around the text area (inf allowed off-plane)")
+    et.add_argument("--letters", type=int, required=True, help="slot of the letters")
+    et.add_argument("--background", type=int, required=True, help="slot around them")
+    et.add_argument("--view", default="front", choices=list(_TEXT_VIEWS), help="which way the text faces")
+    et.add_argument("--edge", type=float, default=-0.5, help="letter edge depth (mm; about half the engraving)")
+    et.add_argument("--core", type=float, default=-0.7, help="a letter piece must reach this depth")
+    et.add_argument("--hole", type=float, default=0.1, help="fill holes in the letters under this (mm²)")
+    et.add_argument("--drop-above", type=float, help="drop pieces reaching above this (in-plane up coordinate): a "
+                    "rounded top edge reads as deep")
+    et.add_argument("--depth", type=int, default=2, choices=[1, 2, 3], help="sub-triangle split depth (2 = 16 pieces)")
+    et.add_argument("--codes-out", help="also write (faces, slot, codes) .npz")
+
     db = sub.add_parser("dashboard", help="build an interactive offline HTML print & spool-swap dashboard")
     db.add_argument("job", help="job folder (prepare, settings, cut, or stage job)")
     db.add_argument("--out", help="output HTML path (default JOB/REVIEW.html or JOB/CUT.html)")
@@ -2208,6 +2430,8 @@ def main() -> int:
             "mirror-paint": cmd_mirror_paint, "add-supports": cmd_add_supports,
             "halftone": cmd_halftone, "remove-bg": cmd_remove_bg,
             "layer-tools": cmd_layer_tools, "gcode-face": cmd_gcode_face,
+            "layer-saver": cmd_layer_saver, "fold-edges": cmd_fold_edges, "merge-save": cmd_merge_save,
+            "engraved-text": cmd_engraved_text,
             "dashboard": cmd_dashboard, "scan-sheet": cmd_scan_sheet,
             "scan-measure": cmd_scan_measure}[a.cmd](a)
 

@@ -63,6 +63,8 @@ def paint_engraved_text(
     px_mm: float = 0.025,
     top_cutoff: float | None = None,
     sub_depth: int = 2,
+    extent: tuple[float, float, float, float] | None = None,
+    base_slot: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
     """Paint engraved text inside `region_mask` from sculpted depth behind a robust cubic surface fit.
 
@@ -71,8 +73,13 @@ def paint_engraved_text(
     going into `+Y`) and -1 when deeper engraving decreases it (e.g. top `+Z` plaque going into `-Z`).
     Depth values are negative inside the engraving (`edge_mm` = half engraving depth, `core_mm` = floor).
 
+    `extent` = (u0, u1, v0, v1) sets the depth grid (padded 0.5 mm); default: the region's vertex bounds.
+    The grid's origin decides where the 25 um pixels fall, so a caller that selects the region with a box
+    passes that box to reproduce a result exactly (Bosnia v9's text used the box).
+
     Returns `(faces, slots, codes, info)` where `codes` carries depth-`sub_depth` PrusaSlicer
-    `mmu_segmentation` hex strings (empty string where a face is pure `bg_slot`).
+    `mmu_segmentation` hex strings (empty string where a face is pure `base_slot`, the object's default
+    extruder; default `bg_slot`).
     """
     reg = np.asarray(region_mask, dtype=bool)
     fi = np.flatnonzero(reg)
@@ -95,8 +102,9 @@ def paint_engraved_text(
         wt = 1.0 / np.maximum(1.0, np.abs(r) / s)
 
     # r > 0 means deeper into the surface; negate so engraving is negative (matching edge_mm / core_mm).
-    gu = np.arange(float(u.min()) - 0.5, float(u.max()) + 0.5, px_mm)
-    gv = np.arange(float(v.min()) - 0.5, float(v.max()) + 0.5, px_mm)
+    u0, u1, v0, v1 = extent if extent is not None else (u.min(), u.max(), v.min(), v.max())
+    gu = np.arange(float(u0) - 0.5, float(u1) + 0.5, px_mm)
+    gv = np.arange(float(v0) - 0.5, float(v1) + 0.5, px_mm)
     GU, GV = np.meshgrid(gu, gv)
     depth = griddata(np.c_[u, v], -r, (GU, GV), method="linear", fill_value=0.0)
     depth = ndi.gaussian_filter(depth, max(0.5, 0.05 / px_mm))
@@ -124,7 +132,7 @@ def paint_engraved_text(
     for row in sub:
         tree = fold(row)
         if isinstance(tree, int):
-            codes.append("" if tree == bg_slot else mmu_code(tree))
+            codes.append("" if tree == (bg_slot if base_slot is None else base_slot) else mmu_code(tree))
             slots.append(tree)
         else:
             codes.append(SP.encode(tree))
