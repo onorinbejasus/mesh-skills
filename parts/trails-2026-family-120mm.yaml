@@ -1,0 +1,15 @@
+# Trails 2026 family (jobs/_trails_v4/family-mv2-nohand.glb) at --height 120: eyes and mouths from the sculpt
+# (indx/outline.py). Centers: the texture's black eyes and the open mouths, model mm.
+features:
+  boy L eye: {eye: [-42.3, -3.6, 94], search: 4.0}
+  boy R eye: {eye: [-29.9, -3.9, 96.9], search: 4.0}
+  dad L eye: {eye: [-9.6, 1.6, 104.2], search: 4.9}
+  dad R eye: {eye: [3.9, 2.3, 99.7], search: 4.9}
+  girl L eye: {eye: [5.8, -20.2, 66.8], search: 4.0}
+  girl R eye: {eye: [17.7, -20.2, 69.1], search: 4.0}
+  mom L eye: {eye: [21, -2.4, 94.9], search: 4.6}
+  mom R eye: {eye: [34.5, -8.1, 92.3], search: 4.6}
+  boy mouth: {mouth: [-34.6, -5.9, 87.4]}
+  dad mouth: {mouth: [-3.8, 0.5, 92.7]}
+  girl mouth: {mouth: [12, -22.2, 60.2]}
+  mom mouth: {mouth: [26.6, -6.9, 84.0]}

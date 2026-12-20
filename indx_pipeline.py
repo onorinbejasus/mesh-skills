@@ -30,6 +30,7 @@ from indx import segment as G
 from indx import check as K
 from indx import userpaint as UP
 from indx import labeling as LB
+from indx import outline as OL
 from indx.threemf import mmu_code
 from indx import prusa_profiles as P
 from indx.threemf import write_painted_3mf
@@ -196,8 +197,15 @@ def cmd_prepare(a: argparse.Namespace) -> int:
                              f"Not touching {out}. Run keep-paint on it, then prepare into a new --out folder.")
     out.mkdir(parents=True, exist_ok=True)
 
+    pdata = yaml.safe_load(Path(a.parts).read_text()) if a.parts else None
+    features = OL.parse_features((pdata or {}).get("features"), lambda r: D.resolve_slot(r, slots))
     print(f"[1/5] Loading {a.model} at {a.height} mm tall")
     mesh, face_rgb, info = C.load_model(a.model, a.height, y_up=not a.z_up, max_edge_mm=a.max_edge)
+    if features:
+        # eyes and mouths are drawn as curves: refine around them first, or they come out as staircases
+        mesh, parent = OL.refine_near(mesh, np.array([f.center for f in features]))
+        face_rgb = face_rgb[parent]
+        info["faces_before_feature_refine"], info["faces"] = info["faces"], len(mesh.faces)
     print(f"      {info['faces']:,} faces (from {info['source_faces']:,}, {info['subdivision_levels']} subdivision levels),"
           f" size {' x '.join(map(str, info['size_mm']))} mm")
 
@@ -209,6 +217,7 @@ def cmd_prepare(a: argparse.Namespace) -> int:
         print(f"      T{s.slot} {s.name:<14} {s.color}  {100 * res.area_by_slot[s.slot] / total_area:5.1f}% of surface")
     print(f"      mean color error dE={res.mean_delta_e:.1f}")
     missing = suggest_missing(face_rgb, res)
+    tex_slot = res.face_slot.copy()      # the texture's own match, before rules that can erase teeth or eye whites
 
     # Cavities (mouth pouches, ear canals) are invisible to the cameras Meshy textures from,
     # so their texture is a guess. Measure how enclosed every face is, then give each
@@ -228,9 +237,8 @@ def cmd_prepare(a: argparse.Namespace) -> int:
         for e in edit_log:
             print(f"        {e['name']:<24} selected {e['selected_mm2']:7.1f} mm²  changed {e['changed_mm2']:7.1f} mm²")
     ovs = [UP.load_overrides(Path(f), mesh.vertices, mesh.faces) for f in (a.overrides or [])]
-    parts_log, part_masks, pdata = [], {}, None
+    parts_log, part_masks = [], {}
     if a.parts:
-        pdata = yaml.safe_load(Path(a.parts).read_text())
         patches = None
         if "segment" in pdata:
             patches = G.segment(mesh, res.true_lab, open_frac, G.SegmentSpec.from_dict(pdata["segment"]))
@@ -312,14 +320,29 @@ def cmd_prepare(a: argparse.Namespace) -> int:
             print(f"      labeling '{linfo['name']}': {linfo['faces']:,} faces, {linfo['explicit_seeds']:,} stroke/point/locked seeds, "
                   f"{linfo['auto_seeds']:,} confident seeds, changed {linfo['changed']:,}; "
                   f"{linfo['against_texture_mm2']} mm² painted against the texture (review these)")
-    # specks smaller than the nozzle can draw: merge them (user strokes are protected)
-    nozzle = float(P.resolve("printer", pr["preset"])["nozzle_diameter"].split(",")[0])
-    speck_mm2 = max(0.04, 0.6 * nozzle ** 2)
     protect = np.zeros(len(res.face_slot), bool)
     for ov in ovs:
         if ov["source"] != "ai":
             protect[ov["faces"]] = True
-    res.face_slot, n_specks, speck_area = C.merge_unprintable(mesh, res.face_slot, speck_mm2, protect)
+    feature_log, feature_rec, fmasks = {}, {}, {}
+    if features:
+        # eyes and mouths from the sculpt (indx/outline.py); the user's strokes stay as they are
+        centers = np.array([f.center for f in features])
+        res.face_slot, fmasks, feature_log = OL.paint_features(mesh, res.face_slot, tex_slot, OL.lines_near(mesh, centers),
+                                                               features, fixed=protect)
+        feature_rec = OL.feature_record(mesh, res.face_slot, fmasks)
+        for fname in fmasks:
+            print(f"      feature {fname:<20} {feature_log[fname]}")
+        np.savez_compressed(out / "features.npz", names=np.array(list(feature_rec)),
+                            **{f"f{i}_faces": r["faces"] for i, r in enumerate(feature_rec.values())},
+                            **{f"f{i}_slots": r["slots"] for i, r in enumerate(feature_rec.values())})
+    # specks smaller than the nozzle can draw: merge them (user strokes and painted features are protected)
+    nozzle = float(P.resolve("printer", pr["preset"])["nozzle_diameter"].split(",")[0])
+    speck_mm2 = max(0.04, 0.6 * nozzle ** 2)
+    merge_protect = protect.copy()
+    for fm in fmasks.values():
+        merge_protect |= fm
+    res.face_slot, n_specks, speck_area = C.merge_unprintable(mesh, res.face_slot, speck_mm2, merge_protect)
     print(f"      merged {n_specks:,} unprintable specks (< {speck_mm2:.2f} mm², {speck_area:.1f} mm² total)")
     face_codes, override_info = {}, None
     exact = [(f, ov) for f, ov in zip(a.overrides or [], ovs) if not ov["as_seeds"]]
@@ -352,7 +375,7 @@ def cmd_prepare(a: argparse.Namespace) -> int:
         if ov["as_seeds"] and ov["source"] != "ai":     # AI suggestions are checked like rules
             hand.update(ov["faces"][res.face_slot[ov["faces"]] == ov["slot"]].tolist())
     check_result = run_job_checks(out, mesh, res.face_slot, res.true_lab, open_frac, slots, pdata or {}, part_masks,
-                                  nozzle, np.array(sorted(hand), int))
+                                  nozzle, np.array(sorted(hand), int), feature_rec)
 
     base = max(res.area_by_slot, key=res.area_by_slot.get) if a.base is None else a.base
 
@@ -439,6 +462,7 @@ def cmd_prepare(a: argparse.Namespace) -> int:
         "edits": {"file": str(Path(a.edits).resolve()) if a.edits else None, "log": edit_log},
         "enclosed_patches": enclosed_log,
         "parts": {"file": str(Path(a.parts).resolve()) if a.parts else None, "log": parts_log},
+        "features": feature_log,
         "checks": check_result,
         "overrides": override_info,
         "labeling": labeling_log,
@@ -462,7 +486,8 @@ def cmd_prepare(a: argparse.Namespace) -> int:
 
 
 def run_job_checks(job: Path, mesh, labels, true_lab, openness, slots, pdata: dict, part_masks: dict,
-                   nozzle_mm: float = 0.4, hand_painted: np.ndarray | None = None) -> dict:
+                   nozzle_mm: float = 0.4, hand_painted: np.ndarray | None = None,
+                   feature_record: dict | None = None) -> dict:
     """Second pass: measure the result against the parts file's checks plus generic rules."""
     resolve = lambda r: D.resolve_slot(r, slots)
     parts = pdata.get("parts") or {}
@@ -479,6 +504,8 @@ def run_job_checks(job: Path, mesh, labels, true_lab, openness, slots, pdata: di
                        resolve, D.select, names, part_slots,
                        min_island_mm2=max(0.04, 0.6 * nozzle_mm ** 2), sliver_mm=nozzle_mm,
                        hand_painted=hand_painted, shape_checks=shape_checks)
+    if feature_record:     # what painted eyes and mouths had right after painting: later stages must not undo it
+        vio += K.feature_regressions(mesh, labels, feature_record, names, hand_painted)
     keep_mask = np.ones(len(labels), bool)
     if hand_painted is not None and len(hand_painted):
         keep_mask[hand_painted] = False
@@ -546,8 +573,12 @@ def cmd_check(a: argparse.Namespace) -> int:
             masks[f"labeling:{lname}"] = G._dilate(state["mesh"], rm, 6)
     if parts_h:
         hand = np.concatenate(parts_h)
+    frec = None
+    if (job / "features.npz").exists():
+        fz = np.load(job / "features.npz")
+        frec = {str(nm): {"faces": fz[f"f{i}_faces"], "slots": fz[f"f{i}_slots"]} for i, nm in enumerate(fz["names"])}
     res = run_job_checks(job, state["mesh"], state["face_slot"], state["true_lab"], state["openness"],
-                         state["slots"], pdata, masks, float(report.get("nozzle_mm") or 0.4), hand)
+                         state["slots"], pdata, masks, float(report.get("nozzle_mm") or 0.4), hand, frec)
     return 0 if res["passed"] else 1
 
 

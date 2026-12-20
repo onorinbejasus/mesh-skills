@@ -90,6 +90,10 @@ Use the `enhance-paint-details` skill (`.claude/skills/enhance-paint-details/SKI
 - `indx_pipeline.py segment JOB --center=... --radius R` splits a feature into numbered patches along
   texture/shape edges (`indx/segment.py`). `prepare --parts parts/<model>-<height>mm.yaml` assigns named
   patches to filaments, applied last. Prefer this for multi-part features (mouths, eyes, logos).
+- **Eyes and mouths from the sculpt** (`indx/outline.py`, Trails v8; method in `docs/paint-pipeline-v2.md` 5b,
+  lessons in the skill): eyes = texture ellipse snapped to the sculpted rim; mouths = a cavity cut along the convex
+  lip ridge (never a flat outline), teeth from the upper lip to the teeth's convex ridge. In `prepare`: a
+  `features:` section in the parts file (`docs/WORKFLOW.md` stage 3); the check pass fails if a later step undoes them.
 - **Second pass:** `prepare` runs `indx/check.py` on every job: written expectations (`checks:` in the
   parts file) plus generic warnings (specks and slivers everywhere; jags and straight box-edge cuts
   inside parts and around strokes). Specks smaller than the nozzle can draw are merged first.

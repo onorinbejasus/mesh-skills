@@ -274,8 +274,36 @@ def run_checks(mesh: trimesh.Trimesh, labels: np.ndarray, true_lab: np.ndarray, 
     return out
 
 
-FAILURE_KINDS = {"color in zone", "extra piece", "missing piece", "gap"}   # written expectations: must pass
+FAILURE_KINDS = {"color in zone", "extra piece", "missing piece", "gap", "feature shrank"}   # must pass
 # generic kinds (island, sliver, straight cut) are warnings: worth a look, not a gate
+
+
+def feature_regressions(mesh: trimesh.Trimesh, labels: np.ndarray, record: dict, names: dict | None = None,
+                        hand_painted: np.ndarray | None = None, max_loss: float = 0.15,
+                        min_mm2: float = 0.3) -> list[Violation]:
+    """A later stage (speck merge, a model-wide cleanup, projection onto a print mesh) must not undo a painted
+    feature: v7's crease-aware cleanup erased most of Trails' teeth and nobody noticed for a version.
+    record = outline.feature_record(...) taken right after the feature was painted. Per feature and color,
+    fail when the faces painted that color lost more than max(min_mm2, max_loss x its area). The user's hand
+    paint is exempt (their edits are authoritative)."""
+    names = names or {}
+    keep = np.ones(len(labels), bool)
+    if hand_painted is not None and len(hand_painted):
+        keep[hand_painted] = False
+    A = mesh.area_faces
+    out = []
+    for fname, r in record.items():
+        faces, slots = np.asarray(r["faces"]), np.asarray(r["slots"])
+        k = keep[faces]
+        faces, slots = faces[k], slots[k]
+        for s in np.unique(slots):
+            had = faces[slots == s]
+            lost = had[labels[had] != s]
+            before, gone = float(A[had].sum()), float(A[lost].sum())
+            if gone > max(min_mm2, max_loss * before):
+                out.append(_cluster_violation(mesh, lost, f"{fname} keeps its {names.get(int(s), f'T{int(s)}')}",
+                                              "feature shrank", f"lost {gone:.2f} of {before:.2f} mm²"))
+    return out
 
 
 def is_failure(v: Violation) -> bool:

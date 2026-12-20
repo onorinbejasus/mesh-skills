@@ -351,12 +351,17 @@ def project_clean_subtri(
     cap_slot_fn=None,
     small_feature_sigma_mm: float = 0.09,
     small_feature_ref_mask: np.ndarray | None = None,
+    ref_normals: np.ndarray | None = None,
+    normal_min_cos: float = 0.3,
 ) -> tuple[np.ndarray, dict[int, str], dict]:
     """Project cleaned high-res labels onto a target mesh using C-infinity smooth Gaussian kernel
     voting at depth-3 (64 leaves) or depth-4 (256 leaves) sub-triangle resolution.
 
     Eliminates discrete pixel staircases while keeping every boundary strictly 2-color clean and
     preserving tiny high-detail features (like eye catchlights) via tighter adaptive bandwidth.
+    With `ref_normals`, reference faces facing away from the target face (cos < normal_min_cos) do
+    not vote: across a sculpted ridge or fold the far side is within sigma in 3D, and its color
+    otherwise bleeds over the crest as thin whiskers.
     """
     V = np.asarray(target_mesh.vertices, dtype=np.float64)
     F = np.asarray(target_mesh.faces, dtype=np.int32)
@@ -429,6 +434,10 @@ def project_clean_subtri(
                 inv_2sig2 = inv_2sig2_std
 
             wts = nareas * np.exp(-(dists * dists) * inv_2sig2)  # (P, k)
+            if ref_normals is not None:
+                tn = np.repeat(target_mesh.face_normals[sub_idx], n_leaves, axis=0)  # (P, 3)
+                cos = np.einsum("pkc,pc->pk", ref_normals[qi], tn)
+                wts = np.where(cos >= normal_min_cos, wts, wts * 1e-6)  # tiny, so an all-facing-away leaf still has a vote
             # Weighted votes per slot
             P_tot = len(pts)
             votes = np.zeros((P_tot, max_slot), dtype=np.float64)

@@ -106,6 +106,16 @@ For features the texture or shape does carry (eyes, mouths, logos, pale brows, c
 - `edits/MODEL-150mm.yaml`: targeted region edits (`--edits FILE`)
 - `parts/MODEL-150mm.yaml`: named parts with geometric boundaries, plus `checks:` that must pass (`--parts FILE`)
 - `PY segment jobs/NAME --center=X,Y,Z --radius 6` numbers texture patches to name in a parts file
+- Sculpted eyes and mouths: a `features:` section in the parts file, one center per feature (the texture's
+  black eye, or inside the open mouth). Eyes are painted black to their sculpted rim with a round catchlight;
+  mouths red to the lip, with teeth from the upper lip to the teeth's edge. The mesh is refined around them
+  first, and the check pass fails if a later step undoes their paint (`features.npz` in the job).
+  ```yaml
+  features:
+    boy L eye: {eye: [-42.3, -3.6, 94], search: 4.0}   # search: mm around the center for the texture eye
+    boy mouth: {mouth: [-34.6, -5.9, 87.4]}             # optional black:/white:/red: name other slots
+  ```
+  Example: `parts/trails-2026-family-120mm.yaml`.
 
 Rule files are tied to the model and height. A different `--height` needs new coordinates.
 
