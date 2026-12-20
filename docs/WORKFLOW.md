@@ -270,9 +270,12 @@ Re-run any job exactly: copy `rerun` from its `report.json` and add a new `--out
 | `tools/gojo.sh` | Runs a PowerShell script on gojo over SSH |
 | `tools/gojo_mcp.py`, `.mcp.json` | The `gojo-seg` MCP server and its registration |
 | `.agents/skills/calibrate-filament/` | Filament onboarding & test-print calibration skill (`SKILL.md` + visual tuning guide) |
-| `.claude/skills/enhance-paint-details/` | How Claude fixes details (lessons from roar) |
-| `.claude/skills/cut-for-printing/` | How Claude splits models into printable parts |
-| `.claude/skills/add-model-supports/` | How to add modeled breakaway support struts directly into a 3MF |
+| `.agents/skills/enhance-paint-details/` | Sculpt-driven eyes/mouths, engraved text, layer-span tool changes, and hand-paint merge workflow |
+| `.agents/skills/cut-for-printing/` | Planar and non-planar relief splitting with hidden seams and alignment pins |
+| `.agents/skills/add-model-supports/` | FDM-native modeled breakaway support pillars, fins, and X-trusses |
+| `.agents/skills/halftone-texture/` | Multi-color continuous-tone FDM halftone G-code processor |
+| `.agents/skills/reverse-engineer-part/` | Printable calibration scan mat → photo metrology → live Autodesk Fusion 360 parametric CAD |
+| `.claude/skills/*` | Symlinks pointing to `.agents/skills/*` (single source of truth across Claude Code & Antigravity) |
 
 ## Example: roar, start to finish
 ```bash

@@ -10,10 +10,18 @@ A multi-tool FDM 3D-printing pipeline and agent-skill suite for turning textured
 
 - **Real-spool multicolor mapping (`prepare`)**
   - Maps mesh textures onto the exact filaments physically loaded in `config/printers/*.yaml` using shading-tolerant CIEDE2000 color matching, 7-point bilinear UV sampling, cavity enclosure detection (`embreex`), graph-cut tidying (`PyMaxflow`), and border-length island cleanup that protects fine details (eyes, teeth, mouths).
-  - Embeds flattened PrusaSlicer printer, filament, and print presets directly into each `.3mf` (`slic3rpe:mmu_segmentation`) and renders headless Blender previews + a `REVIEW.md` report with time, grams per slot, tool changes, and color error ($\Delta E$).
-- **Authoritative hand-paint preservation (`keep-paint`, `inspect`, `segment`, `check`, `propose`)**
-  - Never overwrites user-saved `.3mf` files. Extracts exact per-triangle and sub-triangle PrusaSlicer brush strokes into reusable `.npz` overrides (either applied verbatim or tidied as labeling seeds).
+  - Embeds flattened PrusaSlicer printer, filament, and print presets directly into each `.3mf` (`slic3rpe:mmu_segmentation`) and renders headless Blender previews + `REVIEW.md` and interactive offline `REVIEW.html` dashboards (time, grams per slot, live spool-swap checklist against `config/printers/*.yaml`, 10 mm Z-band tool-change chart, and color error $\Delta E$).
+- **Sculpt-driven eyes, mouth cavities, crease cleanup & engraved text (`indx/outline.py`, `indx/regionpaint.py`, `indx/meshrefine.py`, `indx/engrave.py`)**
+  - Lets the 3D sculpt define color boundaries: relative curvature line detection (`sculpt_lines`), shading-blotch merging, crease-aware graph cuts (`prepare --clean-regions`), solo-layer tool-change pruning (`--prune-layers`, exempting `|ΔL*| >= 40` drawn details), and conforming sliver bisection (`split_long_edges`).
+  - Paints eyes (ellipse fit snapped to sculpted rim, iris circle, round catchlights, side sclera) and 3D mouth cavities (cut along the convex lip ridge + corner-to-corner sculpted teeth) directly from a `features:` section in parts YAML, guarded by `check.feature_regressions`.
+  - Paints engraved lettering at half engraving depth from a robust cubic surface fit (`indx/engrave.py`) and verifies directly on sliced outer-wall G-code (`gcode-face`, `layer-tools`).
+- **Authoritative hand-paint preservation & preset safety (`keep-paint`, `inspect`, `segment`, `check`, `propose`)**
+  - Never overwrites user-saved `.3mf` files. Extracts exact per-triangle and sub-triangle PrusaSlicer brush strokes into reusable `.npz` overrides (with 2 mm stroke-zone merge protection via `userpaint.merge_hand_zone`), warns if a save accidentally swapped a filament slot preset (`check_slot_presets`), and restores slots without touching other edits (`settings --restore-slots SLOTS --from-config FILE`).
   - Close-up mm-grid renders (`inspect`), texture/shape patch segmentation (`segment`), automatic paint quality checks (`check`), and optional GPU-accelerated Grounding DINO + SAM 2.1 feature proposals (`propose` + `tools/gojo_mcp.py` MCP server).
+- **Interactive offline print & spool-swap dashboards (`dashboard`, `indx/review_html.py`)**
+  - Auto-written as `REVIEW.html` / `CUT.html` (or built for any custom stage job via `dashboard`) with a live spool-swap checklist, interactive before/after comparison slider, inline SVG 10 mm Z-band tool-change chart, check violations, and `--embed-images` portable mode for phone/iPad use next to the printer.
+- **Printable calibration scan mat & photo-to-Fusion reverse engineering (`scan-sheet`, `scan-measure`, `indx/scan_measure.py`)**
+  - Generates a 300 DPI printable US Letter/A4 calibration mat (`100.0 mm` caliper verification bar + 4 concentric bullseye fiducials + orientation dot), rectifies tilted/rotated/shaded phone photos into true-scale mm orthophotos, extracts silhouette/hole contours with circle fits and 1:1 mm SVGs, and pairs with native macOS **Autodesk Fusion 360** MCP for parametric modeling.
 - **Sculpted-mesh panel, relief-alignment & paint-audit tools (`sculpt-panels`, `clean-paint`, `mirror-paint`, `snap-seams`, `audit`)**
   - Segments untextured sculpted models along concave grooves/sharp creases, extracts raised sculpted features (eyebrows, eyelashes, embossed lettering) via detrended screened-Poisson bump height (`indx/sculpt.py`), and measures paint-vs-geometry coverage, spill, tip-to-tip span, and L/R symmetry.
   - Snaps misplaced seams onto concave valley floors with `PyMaxflow` min-cut and applies depth-3 PrusaSlicer sub-triangle border smoothing (`indx/seams.py`, `indx/subpaint.py`).
@@ -41,15 +49,16 @@ A multi-tool FDM 3D-printing pipeline and agent-skill suite for turning textured
 
 ## Agent Skills
 
-Designed to work with Claude Code / Antigravity agent workflows under [`.claude/skills/`](.claude/skills/):
+Canonical project skills live under [`.agents/skills/`](.agents/skills/) and are symlinked into [`.claude/skills/`](.claude/skills/) so Antigravity and Claude Code always share one source of truth:
 
 | Skill / Agent | Purpose |
 |---|---|
-| [`.claude/skills/enhance-paint-details/`](.claude/skills/enhance-paint-details/SKILL.md) | Six-stage workflow for sharpening eyes, brows, mouths, logos, and hand-painted details |
-| [`.claude/skills/cut-for-printing/`](.claude/skills/cut-for-printing/SKILL.md) | Splitting models into printable parts with hidden seams and alignment pins |
-| [`.claude/skills/add-model-supports/`](.claude/skills/add-model-supports/SKILL.md) | Adding FDM-native modeled breakaway supports (`--islands-only` or full fins + trusses) |
-| [`.claude/skills/halftone-texture/`](.claude/skills/halftone-texture/SKILL.md) | Multi-color FDM halftone texture mapping (Reiner 2014 + CMYKW / N-spool optical mixing) |
+| [`.agents/skills/enhance-paint-details/`](.agents/skills/enhance-paint-details/SKILL.md) | Six-stage workflow for sharpening eyes, brows, mouths, engraved text, layer-span tool changes, and hand-paint merges |
+| [`.agents/skills/cut-for-printing/`](.agents/skills/cut-for-printing/SKILL.md) | Splitting models into printable parts (planar or non-planar relief splits) with hidden seams and alignment pins |
+| [`.agents/skills/add-model-supports/`](.agents/skills/add-model-supports/SKILL.md) | Adding FDM-native modeled breakaway supports (`--islands-only` or full fins + trusses) |
+| [`.agents/skills/halftone-texture/`](.agents/skills/halftone-texture/SKILL.md) | Multi-color FDM halftone texture mapping (Reiner 2014 + CMYKW / N-spool optical mixing) |
 | [`.agents/skills/calibrate-filament/`](.agents/skills/calibrate-filament/SKILL.md) | Filament onboarding, test-print generation, `.bgcode` thumbnail/upload tooling, and PrusaSlicer 2.9 `.ini` preset calibration |
+| [`.agents/skills/reverse-engineer-part/`](.agents/skills/reverse-engineer-part/SKILL.md) | Printable calibration scan mat → rectified mm orthophoto/SVG → parametric Autodesk Fusion 360 model → 3D print |
 | [`.claude/agents/job-runner.md`](.claude/agents/job-runner.md) | Delegated subagent for routine pipeline runs with pre-decided flags |
 
 ---
@@ -119,16 +128,18 @@ The unit test suite runs completely hermetically (no printer, GPU, or Blender re
 
 | Path | Description |
 |---|---|
-| `indx_pipeline.py` | Main CLI entry point (`prepare`, `inspect`, `segment`, `propose`, `keep-paint`, `check`, `cut`, `settings`, `sculpt-panels`, `clean-paint`, `mirror-paint`, `add-supports`) |
+| `indx_pipeline.py` | Main CLI entry point (`prepare`, `inspect`, `segment`, `propose`, `keep-paint`, `check`, `cut`, `settings`, `audit`, `paint-zoom`, `transfer-paint`, `sculpt-panels`, `clean-paint`, `snap-seams`, `mirror-paint`, `add-supports`, `halftone`, `remove-bg`, `layer-tools`, `gcode-face`, `dashboard`, `scan-sheet`, `scan-measure`) |
 | `indx/colorize.py` | Mesh loading, subdivision, UV sampling, shading-tolerant CIEDE2000 matching, smoothing, and island cleanup |
-| `indx/supports.py` | FDM modeled supports: 2D mid-air island detection, ribbed pillars, contour fins, X-trusses, and automatic paint-color matching |
-| `indx/cut.py`, `indx/trim.py` | Multi-part cutting with alignment pins, print reorientation, and Z-height top test trims |
-| `indx/sculpt.py`, `indx/seams.py`, `indx/details.py`, `indx/segment.py`, `indx/labeling.py` | Sculpted groove-panel segmentation, detrended bump-height pad extraction & shape-alignment checks, valley-floor min-cut seam snapping, region edits, and sub-triangle paint cleaning/mirroring |
-| `indx/threemf.py`, `indx/userpaint.py`, `indx/subpaint.py`, `indx/prusa_profiles.py` | PrusaSlicer 2.x/3.0 `.3mf` I/O, `mmu_segmentation` codec, and preset flattening |
-| `indx/audit.py`, `indx/check.py`, `indx/visibility.py`, `indx/propose.py` | Paint-hotspot & floating sub-triangle dust audits, automated paint checks, cavity openness ray-casting, and multi-view AI feature voting |
+| `indx/regionpaint.py`, `indx/outline.py`, `indx/meshrefine.py`, `indx/paint_metrics.py` | Crease-aware region cleanup, solo-layer tool-change pruning, sculpt-driven eyes & mouth cavities, conforming sliver bisection, and quantitative paint metrics |
+| `indx/clean_seams.py`, `indx/sculpt.py`, `indx/seams.py`, `indx/details.py`, `indx/segment.py`, `indx/labeling.py` | Bridge-color suppression, depth-4 Gaussian sub-triangle projection, groove-panel & bump-height pad extraction, valley-floor min-cut seam snapping, region edits, and labeling |
+| `indx/engrave.py`, `indx/review_html.py`, `indx/scan_measure.py` | Half-depth engraved text painting, G-code outer-wall & layer-tool auditing, offline `REVIEW.html` / `CUT.html` dashboards, and printable calibration scan mat + photo metrology |
+| `indx/supports.py`, `indx/cut.py`, `indx/trim.py`, `indx/halftone.py` | FDM modeled supports, multi-part cutting with alignment pins, Z-height top test trims, and continuous-tone halftone G-code |
+| `indx/threemf.py`, `indx/userpaint.py`, `indx/subpaint.py`, `indx/prusa_profiles.py` | PrusaSlicer 2.x/3.0 `.3mf` I/O, `mmu_segmentation` codec, hand-zone merge & slot-preset checks, and preset flattening |
+| `indx/audit.py`, `indx/check.py`, `indx/visibility.py`, `indx/propose.py`, `indx/bgremove.py` | Paint-hotspot & floating sub-triangle dust audits, automated paint/feature regression checks, cavity openness ray-casting, and GPU AI proposals / background removal |
+| `indx/filament_catalog.py`, `indx/filament_cal_tests.py`, `indx/bgcode_thumb.py`, `indx/prusalink.py` | Filament calibration test generators, `.bgcode` 3D thumbnails, and PrusaLink upload-only helpers |
 | `indx/blender_preview.py`, `indx/blender_closeup.py` | Headless Blender preview and mm-grid close-up renderers |
-| `config/` | Printer profiles and loaded filament inventories |
-| `edits/`, `parts/` | Example per-model YAML paint edit and part-check rules |
-| `tools/` | Optional remote GPU segmentation service (`gojo_seg/serve.py`) and MCP server (`gojo_mcp.py`) |
-| `tests/` | Hermetic unit test suite (`77` tests) |
-| `.claude/` | Agent skills (`enhance-paint-details`, `cut-for-printing`, `add-model-supports`) and `job-runner` subagent |
+| `config/` | Printer profiles (`printers/*.yaml`) and calibrated spool catalog (`filament_library.yaml`) |
+| `edits/`, `parts/` | Per-model YAML paint edit, `features:`, and part-check rules |
+| `tools/` | Filament calibration CLI (`filament_cal.py`), G-code post-processors, and remote GPU segmentation service/MCP (`gojo_seg/serve.py`, `gojo_mcp.py`) |
+| `tests/` | Hermetic unit test suite (`114` tests) |
+| `.agents/skills/`, `.claude/` | Unified agent skills (symlinked into `.claude/skills/`) and `job-runner` subagent |

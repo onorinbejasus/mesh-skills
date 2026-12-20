@@ -39,14 +39,18 @@ For PrusaSlicer 2.9 CLI stats on INDX (which defaults to `.bgcode`), pass `binar
 Parallel 2-printer splits: when a model separates into a `<= 5`-color flat-backed backdrop/plaque and a 6–8-color main subject (e.g., `chibi-duo-christmas-2026`: 5-color flat-back tree + 7-color kids), remap the backdrop onto `xl-025` (keeping existing XL spools like `T4` Black in place via `remap_code`) and run both printers in parallel (`21h 28m -> ~13h 25m` wall-clock, zero supports on the flat backdrop).
 
 ## Layout
-- `config/filaments.yaml`: what is loaded in INDX slots 1–8 (real spool color + PrusaSlicer filament preset). Ask the user to update it when spools change; don't guess.
-- `indx_pipeline.py`: the CLI. `prepare` is the only command.
+- `config/printers/*.yaml`: active printer profiles & loaded spools (`indx.yaml`, `xl-025.yaml`; previous layouts in `config/printers/history/`). Ask the user to update when spools change; don't guess. `config/filament_library.yaml` holds calibrated spool specs.
+- `indx_pipeline.py`: main CLI (`prepare`, `inspect`, `segment`, `propose`, `keep-paint`, `check`, `cut`, `settings`, `audit`, `paint-zoom`, `transfer-paint`, `sculpt-panels`, `clean-paint`, `snap-seams`, `mirror-paint`, `add-supports`, `halftone`, `remove-bg`, `layer-tools`, `gcode-face`, `dashboard`, `scan-sheet`, `scan-measure`).
 - `indx/colorize.py`: load, orient, scale, subdivide, sample texture, k-means color regions, filament choice, smoothing, island cleanup.
-- `indx/threemf.py`: writes the 3MF with PrusaSlicer MMU paint (`slic3rpe:mmu_segmentation`) and the embedded INDX config.
-- `indx/prusa_profiles.py`: flattens the user's PrusaSlicer presets (resolves `inherits` against the vendor bundle) so the CLI can slice.
-- `indx/blender_preview.py`: headless Blender front, side and back render (optional close-up focus).
-- `indx/cut.py`: cut planning and cutting into printable parts (see "Cutting into parts").
-- `jobs/<timestamp>-<name>/`: one folder per run.
+- `indx/regionpaint.py`, `indx/outline.py`, `indx/meshrefine.py`, `indx/paint_metrics.py`: relative sculpted-line detection, shading-blotch merge, crease-aware graph cut, sub-nozzle thin cleanup, solo-layer tool-change pruning (`merge_layer_savers`), sliver bisection, and sculpt-driven eye/mouth-cavity painting.
+- `indx/clean_seams.py`, `indx/seams.py`, `indx/sculpt.py`, `indx/audit.py`: anti-aliasing bridge suppression, Gaussian sub-triangle projection, valley-floor min-cut seam snapping, detrended bump-height pads, and macro/floating-dust audits.
+- `indx/engrave.py`: depth-based half-depth engraved lettering (`paint_engraved_text`), per-layer tool-visit reports (`layer_tool_report`), and front-wall G-code verification renders (`render_gcode_face`).
+- `indx/review_html.py`: self-contained offline `REVIEW.html` / `CUT.html` dashboard with live spool-swap diffs, before/after sliders, and 10 mm Z-band tool-change charts.
+- `indx/scan_measure.py`: printable 1:1 calibration scan mat PDF/PNG (`scan-sheet`) and perspective-rectified photo metrology (`scan-measure`) outputting true-mm contours, circle fits, and 1:1 SVGs for Fusion 360.
+- `indx/threemf.py`, `indx/userpaint.py`, `indx/subpaint.py`, `indx/prusa_profiles.py`: PrusaSlicer 2.x/3.0 `.3mf` I/O, `mmu_segmentation` codec, 2 mm hand-zone merging, slot-preset drift checks/restoration, and preset flattening.
+- `indx/cut.py`, `indx/trim.py`, `indx/supports.py`, `indx/halftone.py`, `indx/blender_preview.py`: multi-part cutting, top-section test trims, FDM modeled breakaway supports, continuous-tone halftone G-code, and headless Blender previews.
+- `.agents/skills/*`: canonical home for all project skills (`enhance-paint-details`, `cut-for-printing`, `add-model-supports`, `halftone-texture`, `calibrate-filament`, `reverse-engineer-part`); `.claude/skills/*` symlinks directly to them so Claude Code and Antigravity stay in sync.
+- `jobs/<model>-<height>mm-<printer>[-vN]/`: one folder per run.
 
 ## Running
 ```bash
@@ -67,8 +71,8 @@ decimation leaves long slivers that make drawn edges ragged). Panels: `panels.py
 (splits the left shoulder fur off the body); `facefill.py` fills the face panels inside their sculpted rims;
 `semantic.py` writes `paint_labels.npy` for `edits/gouging-fire-pose2-107mm.yaml`.
 
-Each job writes `NAME.3mf` (open this in PrusaSlicer), `preview.png`, `REVIEW.md` and `report.json`.
-After a run, show the user the preview and the REVIEW.md numbers: time, grams per slot, tool changes, mean dE and warnings.
+Each job writes `NAME.3mf` (open this in PrusaSlicer), `preview.png`, `REVIEW.md`, `REVIEW.html` (interactive offline dashboard with live spool-swap checklist against `config/printers/*.yaml`, 10 mm Z-band tool-change chart, and optional before/after slider via `indx_pipeline.py dashboard`), and `report.json`.
+After a run, show the user the preview and the REVIEW.md / REVIEW.html numbers: time, grams per slot, tool changes, mean dE, spool swaps needed, and warnings.
 
 **The workflow for any model** (6 stages: auto, review, rules, user strokes, keep-paint, hand off) is
 the table at the top of the `enhance-paint-details` skill. The user's command guide is `docs/WORKFLOW.md`;
@@ -194,11 +198,14 @@ Tested on roar and on the kneeling figurine (`jobs/manfig-120mm-xl-cut-ai`, wher
   5. **Coaxial `NegativeVolume` pin holes + printable pins:** Build `Ø2.5 mm` cylinders along the assembly slide axis in the shared pre-transform frame, apply each part's rotation/shift, and print `Ø2.25 mm` chamfered pins `1.5 mm` shorter than total socket depth so pins never bottom out.
 
 ## Getting models from Meshy
-Use the `meshy-3d-printing` skill. This pipeline only needs a **textured GLB**:
-text-to-3d preview → refine (texture), or image-to-3d with texture. **Skip Meshy's
-`multi-color-print`.** This pipeline does the color segmentation itself, against the real
-filament inventory, so that stage would cost credits for nothing. Confirm paid stages
-with the user before spending.
+Use the `meshy` skill. Confirm paid stages with the user before spending credits.
+- For standard `prepare` runs, a **textured GLB** (`geometry_resolution: "4k"`, `should_remesh: false` for multi-character figurines) is all you need—`prepare` segments colors directly against `config/printers/*.yaml`.
+- For detailed multi-color stage builds (`jobs/_*/`), **Meshy Color Transfer** (`meshy_process_multicolor` at 12–16 colors, remapped to real spools + cleaned via `indx/clean_seams.py`, `indx/regionpaint.py`, and `indx/outline.py`) preserves sharper sub-triangle boundaries than raw per-triangle Lab matching on coarse meshes.
+
+## Reverse-engineering real parts & Fusion 360 CAD
+Use the `reverse-engineer-part` skill (`.agents/skills/reverse-engineer-part/SKILL.md`, symlinked in `.claude/skills/`):
+- **Calibration scan mat & photo metrology (`indx/scan_measure.py`):** `indx_pipeline.py scan-sheet` generates a printable 300 DPI Letter/A4 calibration mat (`100.0 mm` caliper check bar + 4 concentric bullseye fiducials + orientation dot). `indx_pipeline.py scan-measure PHOTO.jpg` rectifies tilted/rotated/shaded photos into a true-scale mm orthophoto, fits circular bores/wheels, and outputs `measured_overlay.png`, `scan_report.json`, and a 1:1 mm `part_profile.svg`.
+- **Autodesk Fusion 360 (native macOS local MCP):** Running locally at `http://127.0.0.1:27182/mcp`. Ask for missing Z heights, tolerances, and caliper overrides before modeling; remember Fusion's internal length unit is **centimeters (`cm`)**, register key dimensions as `userParameters`, inspect B-Rep/renders, and export `.STEP`/`.STL` for PrusaSlicer.
 
 ## Reading results
 - Mean dE under ~10 is a good match. Over ~20, the palette is missing a color.

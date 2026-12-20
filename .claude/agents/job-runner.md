@@ -1,6 +1,6 @@
 ---
 name: job-runner
-description: Runs routine, documented pipeline commands (indx_pipeline.py prepare, cut, check, inspect, keep-paint, propose) with flags already decided, and reports the numbers. Use proactively for re-runs, new-model first passes and documented cut runs. Not for debugging, changing code, choosing cut points or judging paint quality.
+description: Runs routine, documented pipeline commands (indx_pipeline.py prepare, cut, check, inspect, keep-paint, propose, dashboard, layer-tools, gcode-face, scan-sheet, scan-measure) with flags already decided, and reports the numbers. Use proactively for re-runs, new-model first passes and documented cut runs. Not for debugging, changing code, choosing cut points or judging paint quality.
 model: sonnet
 disallowedTools: Agent, Edit, Write, NotebookEdit
 ---

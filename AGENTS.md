@@ -30,6 +30,9 @@ description: Core paint-quality, sub-triangle preservation, split-geometry, and 
 ## Slicing & Sandbox Rendering
 - **PrusaSlicer 2.9 CLI stats:** INDX profiles default to `.bgcode`; write a temporary `.ini` with `binary_gcode=0` for `slice_stats()`, and pass `--layer-height` explicitly whenever overriding a `.3mf`'s embedded profile height.
 - **Sandbox rendering fallback:** If headless Blender segfaults in the sandbox (Metal/GPU), render exact sub-triangle orthographic views with pure-Python Embreex (`indx.audit._render_sub_ortho`).
+- **Offline review dashboards & live spool-swap checks (`indx/review_html.py`):** `prepare`, `settings`, and `cut` auto-write `REVIEW.html` / `CUT.html` (and `indx_pipeline.py dashboard JOB` builds one for any stage job) with a live spool-swap checklist against `config/printers/*.yaml`, 10 mm Z-band tool-change chart, and before/after slider.
+- **Photo-to-Fusion reverse engineering (`indx/scan_measure.py`, `reverse-engineer-part` skill):** Use `scan-sheet` + `scan-measure` for caliper-verified 2D orthophoto/SVG metrology, ask for missing 3D dimensions/clearances first, and drive native macOS Autodesk Fusion MCP (`127.0.0.1:27182/mcp`, internal unit = `cm`) with named `userParameters`.
+- **Canonical project skills:** Keep all project skills under `.agents/skills/*` (with `.claude/skills/*` symlinked to `../../.agents/skills/*`) so Antigravity and Claude Code always share one source of truth.
 
 <!-- potetos-for-everyone:begin -->
 ## potetos-for-everyone
