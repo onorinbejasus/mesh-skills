@@ -1,6 +1,6 @@
 ---
 name: enhance-paint-details
-description: Improve small painted details (eyes, brows, mouths, ears, logos, trim) on an INDX multicolor job, after `indx_pipeline.py prepare` or in a per-model stage script (`jobs/_*/`). Use when painting eyes or mouths from the sculpt, when a painted model loses, blurs or miscolors features compared with the Meshy render or a reference photo, when color looks wrong from some angles, or when the user asks to fix, sharpen or enhance paint details.
+description: Improve small painted details (eyes, brows, mouths, ears, logos, trim) on an INDX multicolor job, after `indx_pipeline.py prepare` or in a per-model stage script (`jobs/_*/`). Use when painting eyes or mouths from the sculpt, when a painted model loses, blurs or miscolors features compared with the Meshy render or a reference photo, when color looks wrong from some angles, when lettering slices ragged, when small miscolorings add tool changes, when merging the user's PrusaSlicer saves into a newer version, or when the user asks to fix, sharpen or enhance paint details.
 ---
 
 # Enhance painted details
@@ -249,6 +249,8 @@ generic pieces (specks/slivers) over **all** faces and skip pieces containing ha
 faces first fragments ordinary areas into fake specks (roar showed 34 such false warnings).
 Pieces with no other color around them are loose fragments of the mesh, not specks: Meshy's
 part-split GLBs carry thousands (the ManFigurine had 11,513 under 1 mm²). They get one report warning.
+To merge a save onto a newer version that has automatic fixes since, see "Merge a user's save in three
+steps" in the Bosnia section below.
 
 ## Second model lessons (ManFigurine, no parts file)
 - Multi-part GLBs load fine. dE 24.5 came from a navy hoodie with no navy loaded: the report's
@@ -307,6 +309,40 @@ Lessons from `chibi-duo-christmas-2026` (2026-12-15/16):
   2. **Low upward-looking underside views:** Catch texture bleed on **limb-on-clothing contact undersides** (hands/forearms resting on sweaters, sleeves, or pants).
   3. **±60° three-quarter head views:** Catch side-hairline bleeds against cheeks/backdrops and confirm bangs sidewall pulls stop cleanly above the forehead concave crease.
   4. **Never stamp coarse axis-aligned boxes** onto features (they hit adjacent hair/props); always use connected components, concave-groove cuts, or `extract_sculpted_pad`.
+
+## Print-time cleanup, merging the user's saves, engraved text (Bosnia, 2026-12-19)
+Stage scripts in `jobs/_bosnia/v5/` (`step_f_hat.py` to `step_i_text.py`, `merge_hand.py`, `gcode_face.py`).
+The user approved the results: "Looks much better!", and only a few manual fixes after them.
+- **Tool changes follow colors per layer, not painted area.** A small piece that is the only one of its
+  color on a layer costs two swaps on every layer it spans. Merge pieces under 30 mm² that add their color
+  to 3 or more layers into the surrounding color. Exempt eye and mouth features, lettering, and
+  high-contrast drawn details (|ΔL*| >= 40 against the surrounding color). Without that exemption the
+  first run erased all four eyebrows. Count tool changes per 10 mm band (`layer_tools.py`) to see where
+  they come from before cutting color.
+- **Move clothing edges into the sculpted folds with a weak texture term.** `regionpaint.clean_regions` at the
+  default `w_data` only smooths an edge where Meshy put it. At `w_data 0.3` the edge moves into the fold,
+  which fixed blue wedges on a hijab's underside, where Meshy's texture is a guess. Run it in overlapping
+  tiles and hold the backdrop's own pattern, the base, logos, skin edges and pieces under 40 mm². A first
+  run without those holds erased most of the mountains' tan and gray and bloated the base letters.
+- **Merge a user's save in three steps.**
+  1. Diff the save against everything the job wrote, including earlier hand paint (`merge_hand.py`).
+  2. Drop accidents. A fill that turned a whole region one color with no brush detail is one; say what
+     you dropped.
+  3. Within 2 mm of the user's strokes, take their save over any automatic fix made since. Copying only
+     the faces they changed left white gaps and a tan blob beside their strokes.
+
+  Then compare normalized codes: nothing may differ outside the area you meant to change.
+- **Check the save's settings as well as its paint.** One save had another filament preset in a slot by
+  mistake (orange, with the wrong temperatures, for a blue shirt). Restore that slot, keep the user's
+  deliberate changes (layer height, brim, infill, seams), and say what you restored.
+- **Engraved text: paint from depth, with the edge at half the engraving depth** (`step_i_text.py`).
+  1. Measure depth behind a robust cubic fit of the base front.
+  2. Draw the letters on a 25 µm image, keeping only pieces that connect to a letter floor.
+  3. Paint the text area at 16 pieces per face.
+
+  With the edge at the top of the walls, the slice printed bold letters with the counters of B, a, 0 and
+  6 nearly closed. Judge text on the G-code, not the paint render: `gcode_face.py` draws the frontmost
+  outer wall per layer. The user saw the ragged letters only in the sliced preview.
 
 ## Don'ts
 - Don't relax `--min-island`, `--regions` or the size thresholds globally to rescue one feature.
