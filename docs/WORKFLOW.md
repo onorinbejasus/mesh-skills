@@ -101,6 +101,8 @@ PY transfer-paint model-paintzoom-250pct.3mf model.3mf --out model-v2.3mf   # co
 PY layer-tools jobs/NAME                                     # per-layer tool visits, cheap visits (< 20 mm extruded) & 10 mm Z bands
 PY gcode-face v8.3mf v9.3mf --out text.png --x=-25,26 --z=0.3,9.6 --y-max=-20   # frontmost sliced outer walls for verifying engraved lettering
 PY dashboard jobs/NAME [--compare-job jobs/OLD] [--slice-layers] [--embed-images] [--open]   # interactive offline REVIEW.html / CUT.html with live spool-swap checklist & before/after slider
+PY scan-sheet --out calibration_scan_mat_letter.pdf --page letter   # printable 1:1 calibration scan mat (print at 100% Actual Size)
+PY scan-measure PHOTO.jpg --out jobs/_scans/my_part [--scale-check 100.0]   # rectify photo on mat -> true-mm contours, hole fits & 1:1 SVG for Fusion 360
 ```
 `keep-paint` also handles uniformly scaled saves automatically and warns if a filament slot preset drifted from the job's config.
 

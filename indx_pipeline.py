@@ -1234,6 +1234,40 @@ def cmd_dashboard(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_scan_sheet(a: argparse.Namespace) -> int:
+    """Generate a printable 1:1 calibration scan mat (.pdf or .png) for photo-to-CAD reverse engineering."""
+    from indx.scan_measure import generate_scan_sheet
+    out = generate_scan_sheet(Path(a.out), page=a.page, dpi=a.dpi)
+    print(f"wrote {out} ({a.page.upper()}, {a.dpi} DPI — print at 100% Actual Size, NO Fit-to-Page)")
+    return 0
+
+
+def cmd_scan_measure(a: argparse.Namespace) -> int:
+    """Rectify a photo taken on the calibration scan mat and extract true-mm part dimensions & SVG profile."""
+    from indx.scan_measure import measure_scan_photo
+    out_dir = Path(a.out) if a.out else (ROOT / "jobs" / "_scans" / Path(a.photo).stem)
+    rep = measure_scan_photo(
+        Path(a.photo),
+        out_dir,
+        page=a.page,
+        px_per_mm=a.px_per_mm,
+        scale_check_mm=a.scale_check,
+        simplify_mm=a.simplify,
+        min_area_mm2=a.min_area,
+    )
+    print(f"rectified -> {rep['files']['rectified_png']}")
+    print(f"overlay   -> {rep['files']['overlay_png']}")
+    print(f"profile   -> {rep['files']['profile_svg']}")
+    for p in rep["parts"]:
+        circ = f" (circle Ø{p['circle_fit']['diameter_mm']} mm)" if p["circle_fit"]["is_circular"] else ""
+        print(f"  Part {p['id']}: {p['width_mm']} x {p['height_mm']} mm, area {p['area_mm2']} mm²{circ}, "
+              f"{len(p['holes'])} hole(s)")
+        for hi, h in enumerate(p["holes"], 1):
+            hc = f"Ø{h['circle_fit']['diameter_mm']} mm" if h["circle_fit"]["is_circular"] else f"{h['width_mm']}x{h['height_mm']} mm"
+            print(f"    hole {hi}: {hc} at center {h['circle_fit']['center_mm']} mm")
+    return 0
+
+
 def _parse_spheres(specs: list[str] | None) -> list[tuple[float, float, float, float]]:
     out = []
     for sp in specs or []:
@@ -2150,6 +2184,21 @@ def main() -> int:
                     help="inline images as base64 data URIs for a single portable HTML file (AirDrop/iPad friendly)")
     db.add_argument("--open", action="store_true", help="open the generated HTML dashboard in the default browser")
 
+    sh = sub.add_parser("scan-sheet", help="generate a printable 1:1 calibration scan mat (.pdf or .png) for photo-to-CAD")
+    sh.add_argument("--out", default="calibration_scan_mat_letter.pdf", help="output .pdf or .png path")
+    sh.add_argument("--page", choices=["letter", "a4"], default="letter", help="paper size (default letter)")
+    sh.add_argument("--dpi", type=int, default=300, help="print resolution in DPI (default 300)")
+
+    sm = sub.add_parser("scan-measure", help="rectify a photo on the calibration scan mat and extract mm contours/holes/SVG")
+    sm.add_argument("photo", help="phone photo (.jpg/.png) of the object placed on the printed calibration mat")
+    sm.add_argument("--out", help="output directory (default jobs/_scans/<photo-stem>)")
+    sm.add_argument("--page", choices=["letter", "a4"], default="letter", help="mat page size printed (default letter)")
+    sm.add_argument("--scale-check", type=float, default=100.0,
+                    help="caliper measurement of the printed 100.0 mm check bar (corrects printer scaling drift)")
+    sm.add_argument("--px-per-mm", type=float, default=10.0, help="orthophoto resolution in px/mm (default 10)")
+    sm.add_argument("--simplify", type=float, default=0.25, help="polygon simplification tolerance in mm (default 0.25)")
+    sm.add_argument("--min-area", type=float, default=20.0, help="ignore dust/blobs smaller than this (mm², default 20)")
+
     a = ap.parse_args()
     return {"settings": cmd_settings, "prepare": cmd_prepare, "inspect": cmd_inspect, "segment": cmd_segment,
             "check": cmd_check, "keep-paint": cmd_keep_paint, "propose": cmd_propose, "cut": cmd_cut,
@@ -2159,7 +2208,8 @@ def main() -> int:
             "mirror-paint": cmd_mirror_paint, "add-supports": cmd_add_supports,
             "halftone": cmd_halftone, "remove-bg": cmd_remove_bg,
             "layer-tools": cmd_layer_tools, "gcode-face": cmd_gcode_face,
-            "dashboard": cmd_dashboard}[a.cmd](a)
+            "dashboard": cmd_dashboard, "scan-sheet": cmd_scan_sheet,
+            "scan-measure": cmd_scan_measure}[a.cmd](a)
 
 
 if __name__ == "__main__":
