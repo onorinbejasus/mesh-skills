@@ -324,6 +324,25 @@ def cmd_prepare(a: argparse.Namespace) -> int:
     for ov in ovs:
         if ov["source"] != "ai":
             protect[ov["faces"]] = True
+    nozzle = float(P.resolve("printer", pr["preset"])["nozzle_diameter"].split(",")[0])
+    slot_l = {s.slot: float(s.lab[0]) for s in slots}
+    region_log = None
+    if getattr(a, "clean_regions", False):
+        from indx import regionpaint as RP
+        region_fixed = protect.copy()
+        for pname, pm in part_masks.items():
+            if not pname.startswith("labeling:"):
+                region_fixed |= pm
+        lines_all = RP.sculpt_lines(mesh)
+        spec_rp = RP.RegionSpec(min_width_mm=nozzle)
+        res.face_slot, b_info = RP.merge_shading_blotches(mesh, res.face_slot, slot_l, spec=spec_rp,
+                                                          fixed=region_fixed, lines=lines_all)
+        res.face_slot, c_info = RP.clean_regions(mesh, res.face_slot, slot_l, spec=spec_rp,
+                                                 fixed=region_fixed, lines=lines_all)
+        res.face_slot, t_info = RP.remove_thin(mesh, res.face_slot, slot_l, spec=spec_rp, fixed=region_fixed)
+        region_log = {"blotches": b_info, "clean": c_info, "thin": t_info}
+        print(f"      region cleanup: {b_info['blotches_merged']} blotches ({b_info['blotch_mm2']} mm²), "
+              f"graph cut {c_info['changed_mm2']} mm², thin {t_info['repainted_mm2']} mm²")
     feature_log, feature_rec, fmasks = {}, {}, {}
     if features:
         # eyes and mouths from the sculpt (indx/outline.py); the user's strokes stay as they are
@@ -337,13 +356,24 @@ def cmd_prepare(a: argparse.Namespace) -> int:
                             **{f"f{i}_faces": r["faces"] for i, r in enumerate(feature_rec.values())},
                             **{f"f{i}_slots": r["slots"] for i, r in enumerate(feature_rec.values())})
     # specks smaller than the nozzle can draw: merge them (user strokes and painted features are protected)
-    nozzle = float(P.resolve("printer", pr["preset"])["nozzle_diameter"].split(",")[0])
     speck_mm2 = max(0.04, 0.6 * nozzle ** 2)
     merge_protect = protect.copy()
     for fm in fmasks.values():
         merge_protect |= fm
     res.face_slot, n_specks, speck_area = C.merge_unprintable(mesh, res.face_slot, speck_mm2, merge_protect)
     print(f"      merged {n_specks:,} unprintable specks (< {speck_mm2:.2f} mm², {speck_area:.1f} mm² total)")
+    prune_layers_log = None
+    if getattr(a, "prune_layers", False):
+        from indx import regionpaint as RP
+        lh = float(P.resolve("print", a.print_preset or pr["print_preset"]).get("layer_height", 0.2))
+        layer_fixed = merge_protect.copy()
+        for pname, pm in part_masks.items():
+            if not pname.startswith("labeling:"):
+                layer_fixed |= pm
+        res.face_slot, prune_layers_log = RP.merge_layer_savers(mesh, res.face_slot, slot_l, layer_height=lh,
+                                                                fixed=layer_fixed)
+        print(f"      layer savers: merged {prune_layers_log['merged']} pieces ({prune_layers_log['merged_mm2']} mm², "
+              f"{prune_layers_log['solo_layers_saved']} solo layers saved)")
     face_codes, override_info = {}, None
     exact = [(f, ov) for f, ov in zip(a.overrides or [], ovs) if not ov["as_seeds"]]
     if exact:
@@ -463,6 +493,8 @@ def cmd_prepare(a: argparse.Namespace) -> int:
         "enclosed_patches": enclosed_log,
         "parts": {"file": str(Path(a.parts).resolve()) if a.parts else None, "log": parts_log},
         "features": feature_log,
+        "region_cleanup": region_log,
+        "layer_savers": prune_layers_log,
         "checks": check_result,
         "overrides": override_info,
         "labeling": labeling_log,
@@ -603,6 +635,15 @@ def cmd_keep_paint(a: argparse.Namespace) -> int:
             job_codes.update({int(i): str(c) for i, c in zip(ov["faces"], ov["codes"])})
     info = UP.extract_overrides(project, state["mesh"].vertices, state["mesh"].faces, state["face_slot"],
                                 out, mmu_code, as_seeds=a.as_seeds, job_codes=job_codes)
+    # Warn if a filament preset in the user's save drifted from the job's config (accidental slot swap).
+    if (job / "config.ini").exists():
+        try:
+            drifts = UP.check_slot_presets(UP.read_project_config(project), UP.read_project_config(job / "config.ini"))
+            for d in drifts:
+                summary = ", ".join(f"{k}: {o} -> {n}" for k, (o, n) in d["changes"].items())
+                print(f"WARNING: slot {d['slot']} filament settings changed in your save ({summary})")
+        except Exception:
+            pass
     kind = "rough strokes (the solver tidies them)" if a.as_seeds else "exact hand paint"
     print(f"kept {info['faces']:,} new faces as {kind} ({info['split_faces']:,} with sub-triangle detail) -> {out}")
     print("re-run prepare into a NEW job folder (e.g. -v2), keeping earlier override files and adding this one:")
@@ -626,6 +667,10 @@ def rerun_command(a: argparse.Namespace) -> str:
         parts.append(f'--overrides "{Path(f).resolve()}"')
     if a.z_up:
         parts.append("--z-up")
+    if getattr(a, "clean_regions", False):
+        parts.append("--clean-regions")
+    if getattr(a, "prune_layers", False):
+        parts.append("--prune-layers")
     if getattr(a, "place_rot", 0.0):
         parts.append(f"--place-rot {a.place_rot:g}")
     for r in getattr(a, "layer_range", None) or []:
@@ -965,6 +1010,17 @@ def cmd_settings(a: argparse.Namespace) -> int:
     if not cfg:
         raise SystemExit(f"{src} has no embedded PrusaSlicer config")
     changed = {}
+    if getattr(a, "restore_slots", None):
+        ref_path = Path(a.from_config) if getattr(a, "from_config", None) else (
+            Path(a.source) / "config.ini" if Path(a.source).is_dir() else None
+        )
+        if ref_path is None or not ref_path.exists():
+            raise SystemExit("--restore-slots requires --from-config (an .ini, .3mf, or job folder)")
+        if ref_path.is_dir():
+            ref_path = ref_path / "config.ini" if (ref_path / "config.ini").exists() else _find_job_3mf(ref_path)
+        slots_to_restore = [int(x) for x in a.restore_slots.split(",") if x.strip()]
+        cfg, restored = UP.restore_slot_settings(cfg, UP.read_project_config(ref_path), slots_to_restore)
+        changed.update(restored)
     for kv in a.set or []:
         k, v = (x.strip() for x in kv.split("=", 1))
         if k not in cfg:
@@ -1031,6 +1087,95 @@ def cmd_settings(a: argparse.Namespace) -> int:
         print(f"  layers {h:g} mm from z {lo:g} to {hi:g}")
     print(f"  time {stats.get('print_time')}, {stats.get('total_grams')} g, {stats.get('toolchanges')} tool changes")
     print(f"  {project}")
+    return 0
+
+
+def _slice_to_ascii(src: Path, out_gcode: Path) -> None:
+    """Slice a .3mf (or job folder) into ASCII G-code using PrusaSlicer 2.9 CLI."""
+    src_3mf = _find_job_3mf(src) if src.is_dir() else src
+    ini = out_gcode.with_suffix(".ini")
+    ini.write_text("binary_gcode = 0\n")
+    r = subprocess.run([str(PRUSASLICER), "--export-gcode", str(src_3mf), "--load", str(ini),
+                        "--output", str(out_gcode)], capture_output=True, text=True)
+    if r.returncode or not out_gcode.exists():
+        raise SystemExit("slice failed: " + (r.stderr or r.stdout)[-600:])
+
+
+def _3mf_bed_and_colors(src: Path) -> tuple[tuple[float, float], dict[int, str], float]:
+    """Read (bed_origin_xy, {slot: hex}, layer_height) from a 3MF if available."""
+    import zipfile
+    src_3mf = _find_job_3mf(src) if src.is_dir() else src
+    if src_3mf.suffix.lower() != ".3mf" or not src_3mf.exists():
+        return (0.0, 0.0), {}, 0.2
+    with zipfile.ZipFile(src_3mf) as z:
+        model = z.read("3D/3dmodel.model").decode("utf-8", errors="ignore")
+        cfg_txt = z.read("Metadata/Slic3r_PE.config").decode("utf-8", errors="ignore") if "Metadata/Slic3r_PE.config" in z.namelist() else ""
+    m = re.search(r'<item[^>]*transform="([^"]+)"', model)
+    origin = (0.0, 0.0)
+    if m:
+        vals = [float(x) for x in m.group(1).split()]
+        if len(vals) >= 12:
+            origin = (vals[9], vals[10])
+    cfg = {}
+    for line in cfg_txt.splitlines():
+        if line.startswith("; ") and " = " in line:
+            k, v = line[2:].split(" = ", 1)
+            cfg[k.strip()] = v.strip()
+    cols_raw = cfg.get("extruder_colour") or cfg.get("filament_colour") or ""
+    colors = {i + 1: c.strip('"') for i, c in enumerate(cols_raw.split(";")) if c.strip('"').startswith("#")}
+    lh = float(cfg.get("layer_height") or 0.2)
+    return origin, colors, lh
+
+
+def cmd_layer_tools(a: argparse.Namespace) -> int:
+    """Report per-layer tool visits, cheap visits (< --min-mm extruded), and 10 mm Z-band averages."""
+    import tempfile
+    from indx import engrave as EG
+    src = Path(a.source)
+    with tempfile.TemporaryDirectory() as td:
+        if src.suffix.lower() == ".gcode":
+            g = src
+        else:
+            g = Path(td) / "sliced.gcode"
+            _slice_to_ascii(src, g)
+        rep = EG.layer_tool_report(g, min_mm=a.min_mm)
+    print(f"layers {rep['layers']}, swaps {rep['swaps']}, tool visits under {rep['min_mm']:g} mm: {rep['cheap_visits']}")
+    for t, info in rep["cheap_by_tool"].items():
+        print(f"  T{t}: {info['count']} cheap layers, z {info['z_min']}-{info['z_max']}")
+    print("mean tools per layer by 10 mm band:", rep["mean_tools_by_10mm_band"])
+    return 0
+
+
+def cmd_gcode_face(a: argparse.Namespace) -> int:
+    """Render frontmost External perimeter extrusions from G-code or 3MFs to inspect sliced lettering/details."""
+    import tempfile
+    from indx import engrave as EG
+    x0, x1 = (float(v) for v in a.x.split(","))
+    z0, z1 = (float(v) for v in a.z.split(","))
+    bed = tuple(float(v) for v in a.origin.split(",")) if a.origin else None
+    colors: dict[int, str] = {}
+    lh = a.layer_height
+    with tempfile.TemporaryDirectory() as td:
+        gpaths = []
+        for idx, raw in enumerate(a.sources):
+            p = Path(raw)
+            if p.suffix.lower() == ".gcode":
+                gpaths.append(p)
+            else:
+                b, cols, p_lh = _3mf_bed_and_colors(p)
+                if bed is None:
+                    bed = b
+                if not colors and cols:
+                    colors = cols
+                if lh is None:
+                    lh = p_lh
+                gp = Path(td) / f"{idx:02d}_{p.stem}.gcode"
+                _slice_to_ascii(p, gp)
+                gpaths.append(gp)
+        out = EG.render_gcode_face(gpaths, Path(a.out), (x0, x1), (z0, z1), a.y_max,
+                                   bed_origin=bed or (0.0, 0.0), slot_colors=colors or None,
+                                   scale_px_mm=a.scale, layer_height=lh or 0.2)
+    print(out)
     return 0
 
 
@@ -1665,6 +1810,10 @@ def main() -> int:
                         "--as-seeds strokes seed the labeling solver")
     p.add_argument("--enclosed", type=float, default=0.15,
                    help="openness below which a patch counts as an enclosed cavity and gets one filament (0 = off)")
+    p.add_argument("--clean-regions", action="store_true",
+                   help="run crease-aware region cleanup (blotch merge, graph cut, sub-nozzle thin removal) before features")
+    p.add_argument("--prune-layers", action="store_true",
+                   help="merge small low-contrast pieces (<= 30 mm²) that uniquely add a color to >= 3 print layers")
 
     q = sub.add_parser("inspect", help="close-up renders: texture / painted / x-ray, with a mm grid")
     q.add_argument("job", help="job folder from prepare")
@@ -1735,6 +1884,8 @@ def main() -> int:
     st.add_argument("source", help="job folder or saved .3mf")
     st.add_argument("--out", required=True, help="new job folder")
     st.add_argument("--set", action="append", metavar="KEY=VALUE", help="PrusaSlicer setting; repeatable")
+    st.add_argument("--restore-slots", help="comma-separated 1-based slots whose filament preset settings to restore (e.g. '7')")
+    st.add_argument("--from-config", help="reference .ini, .3mf, or job folder for --restore-slots")
     st.add_argument("--layer-range", action="append", help="ZMIN:ZMAX=HEIGHT (repeatable)")
     st.add_argument("--keep-above", type=float, help="print only above this height (mm on the bed): a test of the top")
     st.add_argument("--no-slice", action="store_true")
@@ -1916,6 +2067,20 @@ def main() -> int:
     rb.add_argument("--host", default="gojo", help="SSH host running serve.py (default gojo)")
     rb.add_argument("--device", default=None, help="override device on gojo (e.g. xpu:0, cpu)")
 
+    lt = sub.add_parser("layer-tools", help="report per-layer tool visits, cheap visits and 10 mm band averages")
+    lt.add_argument("source", help=".gcode, .3mf, or job folder")
+    lt.add_argument("--min-mm", type=float, default=20.0, help="flag tool visits extruding under this many mm (default 20)")
+
+    gf = sub.add_parser("gcode-face", help="render sliced frontmost External perimeters to verify lettering/details")
+    gf.add_argument("sources", nargs="+", help="one or more .gcode, .3mf, or job folders (stacked vertically)")
+    gf.add_argument("--out", required=True, help="output PNG path")
+    gf.add_argument("--x", required=True, help="x0,x1 range in model mm (e.g. -25,26)")
+    gf.add_argument("--z", required=True, help="z0,z1 range in model mm (e.g. 0.3,9.6)")
+    gf.add_argument("--y-max", type=float, default=-10.0, help="only draw extrusions in front of this model Y (mm)")
+    gf.add_argument("--origin", help="cx,cy bed origin in mm (auto-read from .3mf build transform when omitted)")
+    gf.add_argument("--scale", type=int, default=40, help="pixels per mm (default 40)")
+    gf.add_argument("--layer-height", type=float, default=None, help="layer height in mm (auto-read from .3mf)")
+
     a = ap.parse_args()
     return {"settings": cmd_settings, "prepare": cmd_prepare, "inspect": cmd_inspect, "segment": cmd_segment,
             "check": cmd_check, "keep-paint": cmd_keep_paint, "propose": cmd_propose, "cut": cmd_cut,
@@ -1923,7 +2088,8 @@ def main() -> int:
             "snap-seams": cmd_snap_seams,
             "audit": cmd_audit, "paint-zoom": cmd_paint_zoom, "transfer-paint": cmd_transfer_paint,
             "mirror-paint": cmd_mirror_paint, "add-supports": cmd_add_supports,
-            "halftone": cmd_halftone, "remove-bg": cmd_remove_bg}[a.cmd](a)
+            "halftone": cmd_halftone, "remove-bg": cmd_remove_bg,
+            "layer-tools": cmd_layer_tools, "gcode-face": cmd_gcode_face}[a.cmd](a)
 
 
 if __name__ == "__main__":

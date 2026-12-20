@@ -160,6 +160,14 @@ class Mouth(unittest.TestCase):
         self.assertTrue((out[mouth & (y < 0.0)] == RED).all())
         self.assertFalse(np.isin(out[self.r > 1.1], [RED, WHITE]).any())
 
+    def test_teeth_prior_handles_vertical_up_parallel_to_long_axis(self):
+        # When `up` aligns with the mouth's principal axis (dot == 0 with perp), teeth_prior must not collapse y to 0.
+        mouth = self.cavity()
+        tex_white = (self.y > 0.9)
+        teeth = OL.teeth_prior(self.m, mouth, tex_white, np.ones(len(self.y)), [1, 0, 0])
+        self.assertTrue(teeth.any())
+        self.assertLess(teeth.sum(), mouth.sum())
+
 
 class Specks(unittest.TestCase):
     def test_small_specks_near_feature_take_surroundings(self):

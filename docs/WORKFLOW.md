@@ -98,8 +98,10 @@ PY audit jobs/NAME                                           # scans 100% of fac
 PY audit path/to/model.3mf --contrast                        # vivid high-contrast colors so dark-on-dark bleeds stand out
 PY paint-zoom path/to/model.3mf --scale 2.5                  # writes a 2.5x enlarged copy for easy inspection & finer brush control in PrusaSlicer
 PY transfer-paint model-paintzoom-250pct.3mf model.3mf --out model-v2.3mf   # copies exact sub-triangle paint back onto the printable 3MF (keeps scale, pins & M601 pauses!)
+PY layer-tools jobs/NAME                                     # per-layer tool visits, cheap visits (< 20 mm extruded) & 10 mm Z bands
+PY gcode-face v8.3mf v9.3mf --out text.png --x=-25,26 --z=0.3,9.6 --y-max=-20   # frontmost sliced outer walls for verifying engraved lettering
 ```
-`keep-paint` also handles uniformly scaled saves automatically.
+`keep-paint` also handles uniformly scaled saves automatically and warns if a filament slot preset drifted from the job's config.
 
 ## 3. Rules (Claude writes these)
 For features the texture or shape does carry (eyes, mouths, logos, pale brows, cavities):
@@ -116,6 +118,8 @@ For features the texture or shape does carry (eyes, mouths, logos, pale brows, c
     boy mouth: {mouth: [-34.6, -5.9, 87.4]}             # optional black:/white:/red: name other slots
   ```
   Example: `parts/trails-2026-family-120mm.yaml`.
+- Crease-aware cleanup & layer pruning in `prepare`: `--clean-regions` removes low-contrast shading blotches, snaps boundaries onto sculpted lines (`indx/regionpaint.py`), and removes sub-nozzle fringes before `features:` runs; `--prune-layers` merges small low-contrast pieces (`<= 30 mm²`) that uniquely add a color to `>= 3` print layers (exempting `|ΔL*| >= 40` drawn details, features, and hand paint).
+- Restoring an accidentally changed filament slot preset in a PrusaSlicer save without touching other edits: `PY settings SAVED.3mf --out jobs/NEW --restore-slots 7 --from-config jobs/OLD/config.ini`.
 
 Rule files are tied to the model and height. A different `--height` needs new coordinates.
 

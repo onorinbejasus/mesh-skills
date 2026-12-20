@@ -94,6 +94,10 @@ Use the `enhance-paint-details` skill (`.claude/skills/enhance-paint-details/SKI
   lessons in the skill): eyes = texture ellipse snapped to the sculpted rim; mouths = a cavity cut along the convex
   lip ridge (never a flat outline), teeth from the upper lip to the teeth's convex ridge. In `prepare`: a
   `features:` section in the parts file (`docs/WORKFLOW.md` stage 3); the check pass fails if a later step undoes them.
+  Optional `prepare --clean-regions` (blotch merge + crease-aware graph cut + sub-nozzle removal) and `--prune-layers`
+  (merges low-contrast solo-layer specks, `indx/regionpaint.py`). Depth-based engraved text + G-code verification:
+  `indx/engrave.py` (`layer-tools`, `gcode-face`). User-save zone merge & slot preset check/restore: `indx/userpaint.py`
+  (`keep-paint` warns on preset drift; `settings --restore-slots SLOTS --from-config FILE` restores them).
 - **Second pass:** `prepare` runs `indx/check.py` on every job: written expectations (`checks:` in the
   parts file) plus generic warnings (specks and slivers everywhere; jags and straight box-edge cuts
   inside parts and around strokes). Specks smaller than the nozzle can draw are merged first.

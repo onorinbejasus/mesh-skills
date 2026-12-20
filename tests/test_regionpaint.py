@@ -188,5 +188,29 @@ class Metrics(unittest.TestCase):
         self.assertGreater(t_r["rad_per_mm"], 2 * t_s["rad_per_mm"])
 
 
+class LayerSavers(unittest.TestCase):
+    def test_merges_low_contrast_solo_layer_piece_and_exempts_high_contrast_and_fixed(self):
+        # Stand the sheet upright (z along height) so pieces span print layers.
+        m = sheet(flat, size=12.0, h=0.2)
+        m.vertices = m.vertices[:, [0, 2, 1]]  # (x, 0, z) with z in [-6, 6]
+        c = m.triangles_center
+        lab = np.full(len(c), 3)  # peach background (L*=81)
+        # 1. Low-contrast tan strip (L*=70, |dL*|=11 < 40) spanning 2 mm (10 layers), ~4 mm^2 -> merged
+        stray = (np.abs(c[:, 0] + 3.0) < 1.0) & (c[:, 2] > 1.0) & (c[:, 2] < 3.0)
+        lab[stray] = 8
+        # 2. High-contrast black brow (L*=12, |dL*|=69 >= 40) spanning 2 mm -> exempt
+        brow = (np.abs(c[:, 0] - 0.0) < 1.0) & (c[:, 2] > 1.0) & (c[:, 2] < 3.0)
+        lab[brow] = 1
+        # 3. Low-contrast tan strip that is fixed -> exempt
+        fixed_strip = (np.abs(c[:, 0] - 3.0) < 1.0) & (c[:, 2] > 1.0) & (c[:, 2] < 3.0)
+        lab[fixed_strip] = 8
+        out, info = RP.merge_layer_savers(m, lab, L, layer_height=0.2, fixed=fixed_strip)
+        self.assertEqual(info["merged"], 1)
+        self.assertGreaterEqual(info["solo_layers_saved"], 8)
+        self.assertTrue((out[stray] == 3).all())
+        self.assertTrue((out[brow] == 1).all())
+        self.assertTrue((out[fixed_strip] == 8).all())
+
+
 if __name__ == "__main__":
     unittest.main()

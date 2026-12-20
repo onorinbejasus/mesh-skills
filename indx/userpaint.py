@@ -276,3 +276,136 @@ def load_overrides(path: Path, vertices: np.ndarray, faces: np.ndarray) -> dict:
     return {"faces": z["faces"], "slot": z["slot"], "codes": z["codes"],
             "as_seeds": bool(z["as_seeds"]) if "as_seeds" in z else False,
             "source": str(z["source"]) if "source" in z else "user"}
+
+
+# ---------- merging a user's save onto a newer job & checking saved slot presets ----------
+
+def merge_hand_zone(mesh, new_labels: np.ndarray, base_labels: np.ndarray,
+                    hand_faces: np.ndarray, radius_mm: float = 2.0) -> tuple[np.ndarray, dict]:
+    """Within `radius_mm` of kept hand-painted faces, revert `new_labels` back to `base_labels`.
+
+    When automatic fixes ran after the job the user painted on, copying only the faces the user touched
+    leaves the newer automatic fixes right beside their strokes (creating gaps or blobs). Giving the
+    user's base save priority in a small halo around their strokes keeps the seam clean.
+    """
+    from scipy.spatial import cKDTree
+    out = np.asarray(new_labels).copy()
+    hf = np.asarray(hand_faces, dtype=np.int64)
+    if len(hf) == 0:
+        return out, {"zone_faces": 0, "reverted_faces": 0, "reverted_mm2": 0.0}
+    c = mesh.triangles_center
+    near = cKDTree(c[hf]).query(c, distance_upper_bound=radius_mm)[0] < radius_mm
+    back = near & (out != base_labels)
+    out[back] = base_labels[back]
+    return out, {
+        "zone_faces": int(near.sum()),
+        "reverted_faces": int(back.sum()),
+        "reverted_mm2": round(float(mesh.area_faces[back].sum()), 2),
+    }
+
+
+def _split_per_slot(val: str) -> tuple[list[str], str]:
+    """Split a PrusaSlicer per-slot value (quoted ';'-list or plain ';'/',' list) and return (items, sep)."""
+    v = val.strip()
+    if v.startswith('"'):
+        return re.findall(r'"(?:[^"\\]|\\.)*"', v), ";"
+    if ";" in v:
+        return v.split(";"), ";"
+    if "," in v:
+        return v.split(","), ","
+    return [v], ","
+
+
+def read_project_config(path: Path) -> dict[str, str]:
+    """Read key=value settings from a PrusaSlicer .3mf (`Metadata/Slic3r_PE.config`) or .ini file."""
+    p = Path(path)
+    if p.suffix.lower() == ".3mf":
+        with zipfile.ZipFile(p) as z:
+            text = z.read("Metadata/Slic3r_PE.config").decode("utf-8", errors="ignore")
+    else:
+        text = p.read_text(encoding="utf-8", errors="ignore")
+    cfg: dict[str, str] = {}
+    for line in text.splitlines():
+        s = line[2:] if line.startswith("; ") else line
+        if not s or s.startswith("#") or s.startswith(";") or " = " not in s:
+            continue
+        k, v = s.split(" = ", 1)
+        cfg[k.strip()] = v.strip()
+    return cfg
+
+
+_SLOT_CHECK_KEYS = (
+    "filament_settings_id",
+    "filament_colour",
+    "temperature",
+    "first_layer_temperature",
+    "bed_temperature",
+    "retract_length",
+)
+
+
+def _norm_preset_id(val: str) -> str:
+    """Strip PrusaSlicer's 'project.3mf (Preset Name)' wrapper around an unchanged embedded preset."""
+    m = re.match(r'^.+\.3mf \((.+)\)$', val)
+    return m.group(1) if m else val
+
+
+def check_slot_presets(saved_cfg: dict[str, str], ref_cfg: dict[str, str],
+                       check_keys: tuple[str, ...] = _SLOT_CHECK_KEYS) -> list[dict]:
+    """Compare per-slot filament settings in `saved_cfg` against `ref_cfg`.
+
+    Returns one dict per slot whose filament preset or key thermal/retract parameters drifted,
+    catching accidental slot swaps in a PrusaSlicer save before slicing or printing.
+    """
+    if "filament_colour" not in ref_cfg or "filament_colour" not in saved_cfg:
+        return []
+    n = len(_split_per_slot(ref_cfg["filament_colour"])[0])
+    diffs: dict[int, dict[str, tuple[str, str]]] = {}
+    for key in check_keys:
+        if key not in ref_cfg or key not in saved_cfg:
+            continue
+        a, _ = _split_per_slot(ref_cfg[key])
+        b, _ = _split_per_slot(saved_cfg[key])
+        if len(a) != n or len(b) != n:
+            continue
+        for i in range(n):
+            av, bv = a[i].strip('"'), b[i].strip('"')
+            if key == "filament_settings_id":
+                av, bv = _norm_preset_id(av), _norm_preset_id(bv)
+            if av != bv:
+                diffs.setdefault(i + 1, {})[key] = (av, bv)
+    return [{"slot": sl, "changes": ch} for sl, ch in sorted(diffs.items())]
+
+
+def restore_slot_settings(saved_cfg: dict[str, str], ref_cfg: dict[str, str],
+                          slots: list[int]) -> tuple[dict[str, str], dict[str, tuple[str, str]]]:
+    """Restore every per-slot vector key for 1-based `slots` from `ref_cfg` into a copy of `saved_cfg`.
+
+    Preserves deliberate print/support/layer-height/brim/seam edits while reverting accidentally
+    swapped filament presets (temperatures, retraction, color, preset id, etc.).
+    """
+    out = dict(saved_cfg)
+    changed: dict[str, tuple[str, str]] = {}
+    if not slots or "filament_colour" not in saved_cfg or "filament_colour" not in ref_cfg:
+        return out, changed
+    n = len(_split_per_slot(saved_cfg["filament_colour"])[0])
+    idx_list = [s - 1 for s in slots if 1 <= s <= n]
+    if not idx_list:
+        return out, changed
+    for k, v in saved_cfg.items():
+        if k not in ref_cfg or v == ref_cfg[k]:
+            continue
+        a, _ = _split_per_slot(ref_cfg[k])
+        b, sep = _split_per_slot(v)
+        if len(a) != n or len(b) != n:
+            continue
+        updated = False
+        for i in idx_list:
+            if a[i].strip('"') != b[i].strip('"'):
+                b[i] = a[i]
+                updated = True
+        if updated:
+            nv = sep.join(b)
+            changed[k] = (v, nv)
+            out[k] = nv
+    return out, changed

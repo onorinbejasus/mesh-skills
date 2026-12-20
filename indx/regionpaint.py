@@ -299,3 +299,62 @@ def remove_thin(mesh: trimesh.Trimesh, labels: np.ndarray, slot_l: dict[int, flo
             thin[f] = False
     ch = start & (out != np.asarray(labels))
     return out, {"thin_faces": int(start.sum()), "repainted_mm2": round(float(mesh.area_faces[ch].sum()), 2)}
+
+
+def merge_layer_savers(mesh: trimesh.Trimesh, labels: np.ndarray, slot_l: dict[int, float],
+                       layer_height: float = 0.2, max_mm2: float = 30.0, min_solo_layers: int = 3,
+                       min_delta_l: float = 40.0, fixed: np.ndarray | None = None) -> tuple[np.ndarray, dict]:
+    """Merge small pieces (<= max_mm2) that alone introduce their color on >= min_solo_layers print layers.
+
+    Tool changes scale with unique colors per layer rather than area: a stray 5 mm^2 vertical sliver costs two
+    swaps on every layer it spans. High-contrast drawn features (|dL*| >= min_delta_l against the surrounding
+    color, such as eyebrows) and any component touching `fixed` (eyes/mouths, text, hand paint) are exempt."""
+    out = np.asarray(labels).astype(np.int64).copy()
+    A = mesh.area_faces
+    k, comp = components(mesh, out)
+    area = np.bincount(comp, weights=A, minlength=k)
+    own = np.zeros(k, int)
+    own[comp] = out
+    tot, enc, _ = _borders(mesh, out, comp, k)
+
+    vz = mesh.vertices[mesh.faces][:, :, 2]
+    z_min = float(mesh.vertices[:, 2].min())
+    zlo = np.full(k, np.inf)
+    zhi = np.full(k, -np.inf)
+    np.minimum.at(zlo, comp, vz.min(1))
+    np.maximum.at(zhi, comp, vz.max(1))
+    lo = np.maximum(0, np.floor((zlo - z_min) / layer_height).astype(int))
+    hi = np.maximum(lo, np.floor((zhi - z_min) / layer_height).astype(int))
+    n_layers = int(hi.max()) + 1 if k else 1
+
+    in_fixed = np.zeros(k, bool)
+    if fixed is not None and np.any(fixed):
+        in_fixed[np.unique(comp[fixed])] = True
+
+    cen = np.zeros((k, 3))
+    np.add.at(cen, comp, mesh.triangles_center * A[:, None])
+    cen /= np.maximum(area, 1e-12)[:, None]
+
+    sel = np.zeros(k, bool)
+    solo_saved = 0
+    details = []
+    for s in np.unique(own):
+        cov = np.zeros(n_layers, bool)
+        for i in np.flatnonzero((own == s) & (area > max_mm2)):
+            cov[lo[i]:hi[i] + 1] = True
+        for i in np.flatnonzero((own == s) & (area <= max_mm2) & ~in_fixed & (tot > 0)):
+            e = int(enc[i])
+            if e == int(s):
+                continue
+            if abs(slot_l.get(int(s), 50.0) - slot_l.get(e, 50.0)) >= min_delta_l:
+                continue
+            solo = int((~cov[lo[i]:hi[i] + 1]).sum())
+            if solo >= min_solo_layers:
+                sel[i] = True
+                solo_saved += solo
+                details.append({"slot": int(s), "to": e, "area_mm2": round(float(area[i]), 2),
+                                "solo_layers": solo, "center_mm": [round(float(v), 1) for v in cen[i]]})
+    f = sel[comp]
+    out[f] = enc[comp[f]]
+    return out, {"merged": int(sel.sum()), "merged_mm2": round(float(area[sel].sum()), 2),
+                 "solo_layers_saved": int(solo_saved), "pieces": details}

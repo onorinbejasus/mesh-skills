@@ -200,12 +200,11 @@ Result: `jobs/trails-2026-v8-150mm-indx-split/` (REVIEW.md). Plate 1 13h 27m, 22
    boy's pants, the blanket and the brows. A brown spool in place of one of the current eight would separate
    hair from clothes. I won't guess which slot; tell me what you can load and I'll update `config/filaments.yaml`.
 4. **The girl's ponytail strand** where the removed hand was. A small targeted edit.
-5. **Put the steps into `prepare`** so every model gets them. Eyes and mouths are done: a parts file's
-   `features:` section, with `check.feature_regressions` in the check pass. Still open, the region cleanup: in
-   `cmd_prepare`, after the labeling solver and before `merge_unprintable`, behind a flag such as
-   `--clean-regions`, with `fixed` = exact overrides plus locked parts, documented in `docs/WORKFLOW.md`.
-   `prepare` writes whole-face paint, so only the label steps apply there; `split_long_edges` matters wherever
-   a job decimates (the Trails build, `cut`).
+5. **Put the steps into `prepare`** so every model gets them. Eyes and mouths (`features:` in a parts file,
+   with `check.feature_regressions`) and region cleanup (`--clean-regions`, plus `--prune-layers` for
+   solo-layer tool-change pruning, both keeping `fixed` = user overrides + named parts) are now wired into
+   `cmd_prepare` and documented in `docs/WORKFLOW.md`. `prepare` writes whole-face paint, so only the label
+   steps apply there; `split_long_edges` matters wherever a job decimates (the Trails build, `cut`).
 6. **Compare with the earlier model.** You said `trails-penguin-500k-for-bambu.glb` looked better. Run the same
    steps and metrics on it and put both side by side before deciding which geometry to keep.
 7. **Shape B fallback**, only if PrusaSlicer edges still look stepped after 1 and 2.

@@ -446,7 +446,8 @@ def teeth_prior(mesh: trimesh.Trimesh, mouth: np.ndarray, tex_white: np.ndarray,
     p0 = p - (w[:, None] * p).sum(0) / w.sum()
     ax = np.linalg.eigh((w[:, None] * p0).T @ p0)[1][:, 1]                # the mouth's long axis
     upv = np.array([np.asarray(up, float) @ u, np.asarray(up, float) @ v])
-    perp = np.array([-ax[1], ax[0]]) * np.sign(np.array([-ax[1], ax[0]]) @ upv)
+    perp_dir = np.array([-ax[1], ax[0]])
+    perp = perp_dir * (1.0 if float(perp_dir @ upv) >= 0.0 else -1.0)
     x, y = p @ ax, p @ perp                                                # columns run across the mouth
     col = np.floor((x - x.min()) / col_mm).astype(int)
     K = col.max() + 1

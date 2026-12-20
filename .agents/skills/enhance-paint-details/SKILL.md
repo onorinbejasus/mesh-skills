@@ -1,11 +1,13 @@
 ---
 name: enhance-paint-details
 description: >-
-  Improve small painted details (eyes, brows, lashes, mouths, ears, embossed text,
-  logos, trim) on multicolor 3MF jobs after prepare or color-transfer. Use when a
-  model loses, under-colors, blurs, or miscolors sculpted features compared with 3D
-  relief or references, hides sub-triangle confetti dust, bleeds on undersides, or
-  when the user asks to fix, audit, sharpen, or learn from hand-paint touch-ups.
+  Improve small painted details (eyes, brows, lashes, mouths, ears, embossed/engraved text,
+  logos, trim) on multicolor 3MF jobs after prepare, color-transfer, or in per-model stage
+  scripts (`jobs/_*/`). Use when painting eyes or mouths from the sculpt, when a model loses,
+  under-colors, blurs, or miscolors sculpted features compared with 3D relief or references,
+  hides sub-triangle confetti dust, bleeds on undersides, when lettering slices ragged, when
+  small miscolorings add tool changes, when merging the user's PrusaSlicer saves into a newer
+  version, or when the user asks to fix, audit, sharpen, or learn from hand-paint touch-ups.
 ---
 
 # Enhance painted details
@@ -187,6 +189,43 @@ enclosed and grey means open.
 6. **Report** what changed per feature, what remains and why, and the new time, grams and tool
    changes.
 
+## Eyes and mouths from the sculpt (`indx/outline.py`)
+From Trails v8 (2026-12-18, `jobs/_trails_v4/step_d_features.py`, method in `docs/paint-pipeline-v2.md` 5b).
+**Use it from a parts file:** a `features:` section (`{name: {eye|mouth: [x, y, z], search: mm}}`, see
+`docs/WORKFLOW.md` stage 3 and `parts/trails-2026-family-120mm.yaml`) makes `prepare` refine around the
+features, paint them with `outline.paint_features` after parts and labeling, protect them from the speck merge,
+and record them in `features.npz`; `check.feature_regressions` then fails the job if any later step takes back
+more than max(0.3 mm², 15%) of a feature's color. Stage scripts call `paint_features` and `feature_record` directly.
+- **Refine first.** Decimated meshes leave ~0.4 mm slivers, and circles or lip lines drawn on them come out as
+  staircases and spikes. `meshrefine.split_long_edges` to 0.12 mm edges within ~6 mm of each feature, and carry
+  every per-face array (labels, texture labels, line scores) over through `info["parent"]`.
+- **Line strength is relative.** On one model, groove mean curvature ran from ~0.25 rad/mm (neckline) to ~2
+  (eye sockets); any fixed |H| threshold misses lines or flags noise. Use `regionpaint.sculpt_lines` (z-score).
+- **Eyes: texture for the shape, sculpt for the edge.** Eye rims are faint (only 40-60% of a rim scores as a
+  line), and a fit to sculpt lines alone latches onto the lash arc and brows. `eye_outline` fits an ellipse
+  to the texture eye's outer outline (spikes down-weighted), then lets the rim pull it within 0.45 mm.
+  `paint_eye`: iris circle fitted to texture black (skin inside the rim doesn't vote), round catchlights
+  (at least one), white beside the iris only and never within 50 degrees of up (under the lash), lash flicks
+  kept only where texture black sits on a raised ridge, spikes outside the rim back to skin.
+- **A mouth is a cavity with a lip edge, not a flat outline** (the user's correction). A star-shaped outline
+  in a projection can't reach the walls under the lips: that left large gaps. The lip is a convex ridge
+  (mean curvature ~2-2.5 rad/mm, skin ~0). `mouth_cavity` cuts on the surface between seeds surely inside (the
+  deep recess from `mouth_recess`, plus texture teeth sunk below the face) and the rim of a 7 mm patch; crossing
+  an edge costs its length x (0.03 + exp(-(H/0.8)^2)), so the cheapest loop runs along the lip ridge, undercuts
+  included. Everything inside is red, red spilled onto the skin goes back to skin.
+- **Teeth from the sculpt** (`teeth_prior`): columns square to the mouth's long axis (columns along world up
+  put a white wedge in a tilted mouth's corner), from the upper lip down to the highest **convex** ridge at
+  least 0.3 mm under it and 0.25 mm inside the rim. The first line under the lip is the concave groove where the
+  lip rolls in, not the teeth edge. The texture only says which columns have teeth (white on open surface:
+  Meshy whitened Dad's whole cavity). Corners without a ridge take the nearest ridge's height; columns over
+  1.5x the median are cut. Don't weight the teeth/red cut by sculpted lines: the edge came out saw-toothed.
+- **Check every mouth from the front, below and both sides on the final plate** (after projection onto the
+  decimated print mesh), not just on the refined working mesh: `jobs/_trails_v4/render_plate_mouths.py`.
+- **Model-wide cleanups can erase small features.** v7's crease-aware graph cut trusts the texture least
+  next to sculpted lines, and the teeth sit between two of them: most of the teeth went, unnoticed until
+  v8. Paint features after global cleanups, and run `check.feature_regressions` against the
+  `feature_record` after any stage that comes later (prepare does this in its check pass).
+
 ## Shape features for hair and other sculpted detail
 - `thin: MM` / `thick: MM` select by shape diameter (inward ray length). Hair locks and strands are
   thin (~1-4 mm); skull, forehead and cheeks are thick (11-27 mm on roar at 200 mm). Meshy often
@@ -217,6 +256,8 @@ generic pieces (specks/slivers) over **all** faces and skip pieces containing ha
 faces first fragments ordinary areas into fake specks (roar showed 34 such false warnings).
 Pieces with no other color around them are loose fragments of the mesh, not specks: Meshy's
 part-split GLBs carry thousands (the ManFigurine had 11,513 under 1 mm²). They get one report warning.
+To merge a save onto a newer version that has automatic fixes since, see "Merge a user's save in three
+steps" in the Bosnia section below.
 
 ## Second model lessons (ManFigurine, no parts file)
 - Multi-part GLBs load fine. dE 24.5 came from a navy hoodie with no navy loaded: the report's
@@ -275,6 +316,41 @@ Lessons from `chibi-duo-christmas-2026` (2026-12-15/16):
   2. **Low upward-looking underside views:** Catch texture bleed on **limb-on-clothing contact undersides** (hands/forearms resting on sweaters, sleeves, or pants).
   3. **±60° three-quarter head views:** Catch side-hairline bleeds against cheeks/backdrops and confirm bangs sidewall pulls stop cleanly above the forehead concave crease.
   4. **Never stamp coarse axis-aligned boxes** onto features (they hit adjacent hair/props); always use connected components, concave-groove cuts, or `extract_sculpted_pad`.
+
+## Print-time cleanup, merging the user's saves, engraved text (Bosnia, 2026-12-19)
+Stage scripts in `jobs/_bosnia/v5/` (`step_f_hat.py` to `step_i_text.py`, `merge_hand.py`, `gcode_face.py`).
+The user approved the results: "Looks much better!", and only a few manual fixes after them.
+- **Tool changes follow colors per layer, not painted area.** A small piece that is the only one of its
+  color on a layer costs two swaps on every layer it spans. Merge pieces under 30 mm² that add their color
+  to 3 or more layers into the surrounding color (`regionpaint.merge_layer_savers` or `prepare --prune-layers`).
+  Exempt eye and mouth features, lettering, and high-contrast drawn details (|ΔL*| >= 40 against the surrounding
+  color). Without that exemption the first run erased all four eyebrows. Count tool changes per 10 mm band
+  (`indx_pipeline.py layer-tools`) to see where they come from before cutting color.
+- **Move clothing edges into the sculpted folds with a weak texture term.** `regionpaint.clean_regions` at the
+  default `w_data` only smooths an edge where Meshy put it. At `w_data 0.3` the edge moves into the fold,
+  which fixed blue wedges on a hijab's underside, where Meshy's texture is a guess. Run it in overlapping
+  tiles and hold the backdrop's own pattern, the base, logos, skin edges and pieces under 40 mm². A first
+  run without those holds erased most of the mountains' tan and gray and bloated the base letters.
+- **Merge a user's save in three steps.**
+  1. Diff the save against everything the job wrote, including earlier hand paint (`keep-paint` / `userpaint.extract_overrides`).
+  2. Drop accidents. A fill that turned a whole region one color with no brush detail is one; say what
+     you dropped.
+  3. Within 2 mm of the user's strokes, take their save over any automatic fix made since (`userpaint.merge_hand_zone`).
+     Copying only the faces they changed left white gaps and a tan blob beside their strokes.
+
+  Then compare normalized codes: nothing may differ outside the area you meant to change.
+- **Check the save's settings as well as its paint.** One save had another filament preset in a slot by
+  mistake (orange, with the wrong temperatures, for a blue shirt). `keep-paint` now checks for slot preset drift,
+  and `settings --restore-slots SLOTS --from-config FILE` (or `userpaint.restore_slot_settings`) restores a slot
+  while keeping deliberate changes (layer height, brim, infill, seams); always say what you restored.
+- **Engraved text: paint from depth, with the edge at half the engraving depth** (`indx/engrave.py: paint_engraved_text`).
+  1. Measure depth behind a robust cubic fit of the base front.
+  2. Draw the letters on a 25 µm image, keeping only pieces that connect to a letter floor.
+  3. Paint the text area at 16 pieces per face.
+
+  With the edge at the top of the walls, the slice printed bold letters with the counters of B, a, 0 and
+  6 nearly closed. Judge text on the G-code, not the paint render: `indx_pipeline.py gcode-face` (`indx/engrave.py: render_gcode_face`)
+  draws the frontmost outer wall per layer. The user saw the ragged letters only in the sliced preview.
 
 ## Don'ts
 - Don't relax `--min-island`, `--regions` or the size thresholds globally to rescue one feature.
