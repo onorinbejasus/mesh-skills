@@ -100,6 +100,7 @@ PY paint-zoom path/to/model.3mf --scale 2.5                  # writes a 2.5x enl
 PY transfer-paint model-paintzoom-250pct.3mf model.3mf --out model-v2.3mf   # copies exact sub-triangle paint back onto the printable 3MF (keeps scale, pins & M601 pauses!)
 PY layer-tools jobs/NAME                                     # per-layer tool visits, cheap visits (< 20 mm extruded) & 10 mm Z bands
 PY gcode-face v8.3mf v9.3mf --out text.png --x=-25,26 --z=0.3,9.6 --y-max=-20   # frontmost sliced outer walls for verifying engraved lettering
+PY dashboard jobs/NAME [--compare-job jobs/OLD] [--slice-layers] [--embed-images] [--open]   # interactive offline REVIEW.html / CUT.html with live spool-swap checklist & before/after slider
 ```
 `keep-paint` also handles uniformly scaled saves automatically and warns if a filament slot preset drifted from the job's config.
 

@@ -461,7 +461,7 @@ def cmd_prepare(a: argparse.Namespace) -> int:
     if not mesh.is_watertight:
         warnings.append("Mesh is not watertight; PrusaSlicer will try to repair it. Check the preview for gaps.")
 
-    stats = {}
+    stats, layer_tools_rep = {}, None
     if not a.no_slice:
         print("[4/5] Slicing for review stats (nothing is sent to the printer)")
         gcode = out / f"{name}_stats.gcode"
@@ -469,6 +469,8 @@ def cmd_prepare(a: argparse.Namespace) -> int:
                             "--output", str(gcode), str(project)], capture_output=True, text=True)
         if r.returncode == 0 and gcode.exists():
             stats = slice_stats(gcode)
+            from indx import engrave as EG
+            layer_tools_rep = EG.layer_tool_report(gcode)
             if not a.keep_gcode:
                 gcode.unlink()
         else:
@@ -486,7 +488,7 @@ def cmd_prepare(a: argparse.Namespace) -> int:
                         "surface_share": round(res.area_by_slot[s.slot] / total_area, 3),
                         "grams": gps[s.slot - 1] if s.slot - 1 < len(gps) else None} for s in res.used],
         "infill_slot": base, "mean_delta_e": round(res.mean_delta_e, 2),
-        "suggested_filaments": missing, "slice": stats, "warnings": warnings,
+        "suggested_filaments": missing, "slice": stats, "layer_tools": layer_tools_rep, "warnings": warnings,
         "files": {"project_3mf": str(project),
                   "preview": str(preview) if preview else None, "config": str(out / "config.ini")},
         "edits": {"file": str(Path(a.edits).resolve()) if a.edits else None, "log": edit_log},
@@ -505,6 +507,8 @@ def cmd_prepare(a: argparse.Namespace) -> int:
     }
     (out / "report.json").write_text(json.dumps(report, indent=2))
     (out / "REVIEW.md").write_text(review_md(name, report, pr.get("physical_printer", "")))
+    from indx.review_html import build_dashboard
+    build_dashboard(out, printer=a.printer or pr.get("physical_printer"), layer_report=layer_tools_rep)
 
     print(f"\nDone in {report['elapsed_s']} s -> {out}")
     if stats:
@@ -819,6 +823,8 @@ def cmd_cut(a: argparse.Namespace) -> int:
                 r["warnings"].append(f"{tag} slice failed: {log_[-300:]}")
     (out / "cut.json").write_text(json.dumps(r, indent=2))
     (out / "CUT.md").write_text(cut_md(r))
+    from indx.review_html import build_dashboard
+    build_dashboard(out, out / "CUT.html", printer=a.printer or r.get("physical_printer"))
     print(f"\nDone in {r['elapsed_s']} s -> {out}")
     for c in r["cuts"]:
         print(f"  cut at {c['center']}: seam {c['seam_mm']} mm ({c['seam_visible_mm']} visible), "
@@ -1066,7 +1072,7 @@ def cmd_settings(a: argparse.Namespace) -> int:
             z.writestr(n, b)
     P.write_ini(cfg, out / "config.ini")
     P.write_ini({**cfg, "binary_gcode": "0"}, out / "config_stats.ini")
-    stats = {}
+    stats, layer_tools_rep = {}, None
     if not a.no_slice:
         print("Slicing for stats (nothing is sent to the printer)")
         gcode = out / f"{out.name}_stats.gcode"
@@ -1075,12 +1081,17 @@ def cmd_settings(a: argparse.Namespace) -> int:
         if r.returncode or not gcode.exists():
             raise SystemExit("slice failed: " + (r.stderr or r.stdout)[-600:])
         stats = slice_stats(gcode)
+        from indx import engrave as EG
+        layer_tools_rep = EG.layer_tool_report(gcode)
         gcode.unlink()
     sha = hashlib.sha256(project.read_bytes()).hexdigest()
     report = {"source": str(src.resolve()), "set": {k: {"was": o, "now": n} for k, (o, n) in changed.items()},
-              "layer_ranges": ranges, "keep_above_mm": a.keep_above, "slice": stats, "files": {"project_3mf": str(project)},
+              "layer_ranges": ranges, "keep_above_mm": a.keep_above, "slice": stats, "layer_tools": layer_tools_rep,
+              "files": {"project_3mf": str(project)},
               "project_sha256": sha, "sha256": sha}
     (out / "report.json").write_text(json.dumps(report, indent=2))
+    from indx.review_html import build_dashboard
+    build_dashboard(out, layer_report=layer_tools_rep)
     for k, (o, n) in changed.items():
         print(f"  {k}: {o} -> {n}")
     for lo, hi, h in ranges:
@@ -1176,6 +1187,50 @@ def cmd_gcode_face(a: argparse.Namespace) -> int:
                                    bed_origin=bed or (0.0, 0.0), slot_colors=colors or None,
                                    scale_px_mm=a.scale, layer_height=lh or 0.2)
     print(out)
+    return 0
+
+
+def cmd_dashboard(a: argparse.Namespace) -> int:
+    """Build an interactive offline HTML print & spool-swap dashboard (`REVIEW.html` / `CUT.html`)."""
+    import tempfile
+    from indx import engrave as EG
+    from indx.review_html import build_dashboard
+
+    job = Path(a.job)
+    if not job.is_dir():
+        raise SystemExit(f"expected a job folder, got {job}")
+
+    compare_pair = None
+    if a.compare:
+        b_p, a_p = Path(a.compare[0]), Path(a.compare[1])
+        compare_pair = (b_p, a_p, b_p.stem, a_p.stem)
+    elif a.compare_job:
+        old = Path(a.compare_job)
+        for cand in ("preview.png", "audit_6views.png", "audit_macro.png"):
+            if (old / cand).exists() and (job / cand).exists():
+                compare_pair = (old / cand, job / cand, old.name, job.name)
+                break
+
+    layer_rep = None
+    if a.gcode:
+        layer_rep = EG.layer_tool_report(Path(a.gcode), min_mm=a.min_mm)
+    elif a.slice_layers:
+        with tempfile.TemporaryDirectory() as td:
+            g = Path(td) / "layers.gcode"
+            _slice_to_ascii(job, g)
+            layer_rep = EG.layer_tool_report(g, min_mm=a.min_mm)
+
+    out = build_dashboard(
+        job,
+        out_path=Path(a.out) if a.out else None,
+        printer=a.printer,
+        compare_pair=compare_pair,
+        layer_report=layer_rep,
+        embed_images=a.embed_images,
+    )
+    print(out)
+    if a.open:
+        subprocess.run(["open", str(out)])
     return 0
 
 
@@ -2081,6 +2136,20 @@ def main() -> int:
     gf.add_argument("--scale", type=int, default=40, help="pixels per mm (default 40)")
     gf.add_argument("--layer-height", type=float, default=None, help="layer height in mm (auto-read from .3mf)")
 
+    db = sub.add_parser("dashboard", help="build an interactive offline HTML print & spool-swap dashboard")
+    db.add_argument("job", help="job folder (prepare, settings, cut, or stage job)")
+    db.add_argument("--out", help="output HTML path (default JOB/REVIEW.html or JOB/CUT.html)")
+    db.add_argument("--printer", help="printer YAML name in config/printers/ to diff spools against (e.g. indx, xl-025)")
+    db.add_argument("--compare-job", help="previous job folder to pair into an interactive before/after slider")
+    db.add_argument("--compare", nargs=2, metavar=("BEFORE_PNG", "AFTER_PNG"),
+                    help="explicit before/after PNG pair for the interactive comparison slider")
+    db.add_argument("--gcode", help="ASCII .gcode file to include a 10 mm Z-band tool-change chart")
+    db.add_argument("--slice-layers", action="store_true", help="slice the job to compute the 10 mm Z-band chart")
+    db.add_argument("--min-mm", type=float, default=20.0, help="cheap visit threshold in mm (default 20)")
+    db.add_argument("--embed-images", action="store_true",
+                    help="inline images as base64 data URIs for a single portable HTML file (AirDrop/iPad friendly)")
+    db.add_argument("--open", action="store_true", help="open the generated HTML dashboard in the default browser")
+
     a = ap.parse_args()
     return {"settings": cmd_settings, "prepare": cmd_prepare, "inspect": cmd_inspect, "segment": cmd_segment,
             "check": cmd_check, "keep-paint": cmd_keep_paint, "propose": cmd_propose, "cut": cmd_cut,
@@ -2089,7 +2158,8 @@ def main() -> int:
             "audit": cmd_audit, "paint-zoom": cmd_paint_zoom, "transfer-paint": cmd_transfer_paint,
             "mirror-paint": cmd_mirror_paint, "add-supports": cmd_add_supports,
             "halftone": cmd_halftone, "remove-bg": cmd_remove_bg,
-            "layer-tools": cmd_layer_tools, "gcode-face": cmd_gcode_face}[a.cmd](a)
+            "layer-tools": cmd_layer_tools, "gcode-face": cmd_gcode_face,
+            "dashboard": cmd_dashboard}[a.cmd](a)
 
 
 if __name__ == "__main__":
