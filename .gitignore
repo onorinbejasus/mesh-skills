@@ -32,3 +32,6 @@ overrides/
 # potetos-for-everyone:begin
 .potetos/
 # potetos-for-everyone:end
+
+# Local symlink to ../Meshy
+/Meshy
