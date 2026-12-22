@@ -1553,6 +1553,108 @@ def cmd_audit(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_qa(a: argparse.Namespace) -> int:
+    """3-stage Paint-QA Gate: Stage 1 hotspots + Stage 2 depth-peeled occlusion, contact-zone
+    and AO cavity mining + Stage 3 occluder-culled macro sheets & two-tier Gemini VLM judge."""
+    from indx import audit_vlm as AV
+
+    src_arg = Path(a.source)
+    src = _find_job_3mf(src_arg)
+    if not src.exists():
+        raise SystemExit(f"no project .3mf found at {src}")
+    out_dir = Path(a.out) if a.out else (src_arg / "qa" if src_arg.is_dir() else src.parent / f"qa-{src.stem}")
+
+    # Load optional job metadata (slot names, declared sculpted features, hand-painted exemptions)
+    slot_names: dict[int, str] | None = None
+    feature_faces: dict[str, np.ndarray] | None = None
+    hand_painted: np.ndarray | None = None
+    job_dir = src_arg if src_arg.is_dir() else src.parent
+    rpt_path = job_dir / "report.json"
+    if rpt_path.exists():
+        try:
+            rj = json.loads(rpt_path.read_text())
+            if rj.get("slots_used"):
+                slot_names = {int(s["slot"]): str(s["name"]) for s in rj["slots_used"] if "slot" in s}
+            ofiles = (rj.get("overrides") or {}).get("files") or []
+            if ofiles:
+                pr_tmp = T3.read_project(src)
+                parts_h = [
+                    UP.load_overrides(Path(f), pr_tmp["vertices"], pr_tmp["faces"])["faces"]
+                    for f in ofiles if Path(f).exists()
+                ]
+                if parts_h:
+                    hand_painted = np.unique(np.concatenate(parts_h))
+        except Exception:
+            pass
+    f_npz = job_dir / "features.npz"
+    if f_npz.exists():
+        try:
+            fz = np.load(f_npz)
+            feature_faces = {str(nm): fz[f"f{i}_faces"] for i, nm in enumerate(fz["names"])}
+        except Exception:
+            pass
+
+    if a.verify:
+        tile_list = [t.strip() for t in a.verify.split(",") if t.strip()]
+        vpath = AV.render_verify_tiles_offline(src, out_dir, tile_list, slot_names=slot_names)
+        print(f"wrote offline Paint+Clay verification strips ({', '.join(tile_list)}): {vpath}")
+        return 0
+
+    rep = AV.qa_3mf(
+        src,
+        out_dir,
+        slot_names=slot_names,
+        feature_faces=feature_faces,
+        hand_painted=hand_painted,
+        max_tiles=a.max_tiles,
+        peel_res=a.peel_res,
+        no_vlm=a.no_vlm,
+        worker_model=a.worker_model,
+        boss_model=a.boss_model,
+        max_escalate=a.max_escalate,
+    )
+
+    t = rep["timing_s"]
+    s2 = rep["stage2_stats"]
+    vlm = rep["vlm"]
+    status = rep["verdict"]
+    print(
+        f"QA [{status}] {src} ({rep['mesh']['n_faces']:,} faces, {rep['mesh']['height_mm']} mm) "
+        f"in {t['total']:.1f}s (S1={t['stage1']:.1f}s S2={t['stage2']:.1f}s ren={t['render']:.1f}s vlm={t['vlm']:.1f}s)"
+    )
+    print(
+        f"  mined: {s2['occluded_pockets']['reported']} occluded pocket(s) "
+        f"({s2['occluded_pockets']['occluded_mm2']} mm² hidden), "
+        f"{s2['contact_zones']['reported']} contact zone(s), "
+        f"{s2['ao_cavities']['reported']} AO cavity(ies) -> {s2['selected_tiles']} macro tile(s)"
+    )
+    if vlm.get("enabled"):
+        confirmed = vlm.get("confirmed_defects") or []
+        fps = vlm.get("false_positives") or []
+        print(
+            f"  VLM ({vlm['worker_model']} -> {vlm['boss_model']}): "
+            f"{len(vlm.get('tier1_suspects') or [])} suspect(s) -> "
+            f"{len(confirmed)} CONFIRMED defect(s), {len(fps)} false positive(s) fired "
+            f"| cost ${vlm.get('cost_usd', 0.0):.4f}"
+        )
+        for d in confirmed:
+            loc = d.get("center_mm", "exterior")
+            print(f"    [DEFECT {d.get('severity', '?').upper():6s}] {d.get('tile_id'):3s} @ {loc}: {d.get('what_is_wrong')}")
+            if d.get("suggested_fix"):
+                print(f"      -> fix: {d['suggested_fix']}")
+    else:
+        print(f"  VLM: skipped ({vlm.get('skipped_reason', 'disabled')})")
+        print(f"  {AV.NO_JUDGE_NOTE}")
+
+    print(f"  exterior 8-view : {rep['files']['exterior_8views']}")
+    if rep["files"].get("macro_sheet"):
+        print(f"  macro sheet     : {rep['files']['macro_sheet']}")
+    if rep["files"].get("verify_sheet"):
+        print(f"  verify sheet    : {rep['files']['verify_sheet']}")
+    print(f"  report          : {rep['files']['qa_report_md']}")
+    return 1 if rep["verdict"] == "FAIL" else 0
+
+
 def cmd_paint_zoom(a: argparse.Namespace) -> int:
     """Create a temporary enlarged copy of a painted 3MF (default 2.5x) for easy inspection
     and finer brush control in PrusaSlicer without touching the printable 3MF."""
@@ -2196,6 +2298,17 @@ def main() -> int:
     au.add_argument("--res", type=int, default=420, help="per-panel resolution in px (default 420)")
     au.add_argument("--valley-min-deg", type=float, default=26.0, help="concave crease threshold in deg (default 26)")
 
+    qa = sub.add_parser("qa", help="3-stage Paint-QA Gate: depth-peel occlusion + contact-zone + AO mining + Gemini VLM triage")
+    qa.add_argument("source", help="saved .3mf or job folder")
+    qa.add_argument("--out", help="output directory (default: <job>/qa or <3mf_dir>/qa-<stem>)")
+    qa.add_argument("--max-tiles", type=int, default=16, help="max macro tiles in 4x4 QA sheet (default 16)")
+    qa.add_argument("--peel-res", type=int, default=180, help="multi-hit depth-peeling ray grid resolution (default 180)")
+    qa.add_argument("--no-vlm", action="store_true", help="skip Gemini VLM calls (run Stages 1+2 + render QA sheets offline)")
+    qa.add_argument("--verify", help="render offline Wide|Paint|Clay 3-panel strips for comma-separated tiles (e.g. M2,M6,M7 or all)")
+    qa.add_argument("--worker-model", default="gemini-3.5-flash-lite", help="Tier-1 screener model or alias (default gemini-3.5-flash-lite)")
+    qa.add_argument("--boss-model", default="gemini-4-hydrogen", help="Tier-2 Boss judge model or alias (default gemini-4-hydrogen)")
+    qa.add_argument("--max-escalate", type=int, default=8, help="max suspect tiles escalated to Boss judge (default 8)")
+
     pz = sub.add_parser("paint-zoom", help="export an enlarged (e.g. 2.5x) painting copy of a 3MF for easier inspection/painting in PrusaSlicer")
     pz.add_argument("source", help="saved .3mf or job folder")
     pz.add_argument("--scale", type=float, default=2.5, help="scale multiplier for enlarged painting copy (default 2.5)")
@@ -2426,7 +2539,7 @@ def main() -> int:
             "check": cmd_check, "keep-paint": cmd_keep_paint, "propose": cmd_propose, "cut": cmd_cut,
             "sculpt-panels": cmd_sculpt_panels, "clean-paint": cmd_clean_paint,
             "snap-seams": cmd_snap_seams,
-            "audit": cmd_audit, "paint-zoom": cmd_paint_zoom, "transfer-paint": cmd_transfer_paint,
+            "audit": cmd_audit, "qa": cmd_qa, "paint-zoom": cmd_paint_zoom, "transfer-paint": cmd_transfer_paint,
             "mirror-paint": cmd_mirror_paint, "add-supports": cmd_add_supports,
             "halftone": cmd_halftone, "remove-bg": cmd_remove_bg,
             "layer-tools": cmd_layer_tools, "gcode-face": cmd_gcode_face,

@@ -488,6 +488,109 @@ def _pick_clear_cam(mesh: trimesh.Trimesh, center: np.ndarray, normal: np.ndarra
     return dirs_arr[best], max(2.0, min(float(clear[best]) * 0.80, max_dist))
 
 
+def trace_multi_hit_ortho(
+    mesh: trimesh.Trimesh,
+    center: np.ndarray,
+    size: float,
+    cam_dir: np.ndarray,
+    *,
+    res: int = 200,
+    max_front_layers: int = 3,
+    max_steps: int = 6,
+    step_eps_mm: float = 0.08,
+) -> dict[str, np.ndarray]:
+    """Multi-hit orthographic Embreex depth peeling collecting up to `max_front_layers`
+    distinct front-facing surface hits (`normal · cam_dir > 0.12`) per pixel.
+
+    Stepping past back-facing exit triangles lets rays pierce foreground props/limbs
+    (e.g., a held staff) and expose occluded front-facing surfaces behind them (e.g., a forearm).
+    Returns dict with:
+      - `faces`:  (max_front_layers, res, res) int32 face IDs (-1 = no hit)
+      - `depths`: (max_front_layers, res, res) float32 ray distance from camera plane (inf = no hit)
+      - `points`: (max_front_layers, res, res, 3) float32 3D hit coordinates
+      - `cam_dir`, `right`, `up`: (3,) float64 camera basis
+    """
+    cd = np.asarray(cam_dir, dtype=np.float64)
+    cd = cd / (np.linalg.norm(cd) + 1e-12)
+    world_up = np.array([0.0, 0.0, 1.0]) if abs(cd[2]) < 0.92 else np.array([0.0, 1.0, 0.0])
+    right = np.cross(world_up, cd)
+    right /= np.linalg.norm(right)
+    up = np.cross(cd, right)
+    up /= np.linalg.norm(up)
+
+    u = np.linspace(-size / 2, size / 2, res)
+    v = np.linspace(size / 2, -size / 2, res)
+    uu, vv = np.meshgrid(u, v)
+    c = np.asarray(center, dtype=np.float64)
+    cam_dist = float(np.linalg.norm(mesh.bounds[1] - mesh.bounds[0]) * 1.5 + 30.0)
+    orig_base = (c[None, None, :] + cd[None, None, :] * cam_dist + uu[:, :, None] * right + vv[:, :, None] * up).reshape(-1, 3)
+
+    n_pix = res * res
+    layer_faces = np.full((max_front_layers, n_pix), -1, dtype=np.int32)
+    layer_depths = np.full((max_front_layers, n_pix), np.inf, dtype=np.float32)
+    layer_points = np.zeros((max_front_layers, n_pix, 3), dtype=np.float32)
+    layer_count = np.zeros(n_pix, dtype=np.int32)
+
+    active = np.arange(n_pix, dtype=np.int32)
+    t_offset = np.zeros(n_pix, dtype=np.float64)
+    ray_dir = -cd
+    face_normals = mesh.face_normals
+    verts = mesh.vertices
+    faces = mesh.faces
+
+    for _ in range(max_steps):
+        if len(active) == 0:
+            break
+        origs = orig_base[active] + t_offset[active, None] * ray_dir[None, :]
+        dirs = np.broadcast_to(ray_dir, origs.shape).copy()
+        hit_tri = mesh.ray.intersects_first(origs, dirs)
+        hit_m = hit_tri >= 0
+        if not hit_m.any():
+            break
+
+        pix_hit = active[hit_m]
+        fi = hit_tri[hit_m]
+        # Exact ray-plane distance to hit triangle (fast vectorized Moller-Trumbore plane intersect)
+        v0 = verts[faces[fi, 0]]
+        fn = face_normals[fi]
+        denom = (fn * ray_dir[None, :]).sum(1)
+        safe = np.abs(denom) > 1e-8
+        t_local = np.where(safe, ((v0 - origs[hit_m]) * fn).sum(1) / np.where(safe, denom, 1.0), 0.0)
+        t_local = np.maximum(t_local, 0.0)
+        t_total = t_offset[pix_hit] + t_local
+
+        # Record only front-facing hits (skip interior exit backfaces)
+        is_front = (fn @ cd) > 0.12
+        if is_front.any():
+            pf = pix_hit[is_front]
+            ff = fi[is_front]
+            tf = t_total[is_front]
+            lc = layer_count[pf]
+            can_store = lc < max_front_layers
+            if can_store.any():
+                pf_s = pf[can_store]
+                lc_s = lc[can_store]
+                ff_s = ff[can_store]
+                tf_s = tf[can_store]
+                layer_faces[lc_s, pf_s] = ff_s
+                layer_depths[lc_s, pf_s] = tf_s.astype(np.float32)
+                layer_points[lc_s, pf_s] = (orig_base[pf_s] + tf_s[:, None] * ray_dir[None, :]).astype(np.float32)
+                layer_count[pf_s] = lc_s + 1
+
+        # Advance surviving rays past the hit point
+        t_offset[pix_hit] = t_total + step_eps_mm
+        active = pix_hit[layer_count[pix_hit] < max_front_layers]
+
+    return {
+        "faces": layer_faces.reshape(max_front_layers, res, res),
+        "depths": layer_depths.reshape(max_front_layers, res, res),
+        "points": layer_points.reshape(max_front_layers, res, res, 3),
+        "cam_dir": cd,
+        "right": right,
+        "up": up,
+    }
+
+
 def _render_sub_ortho(
     mesh: trimesh.Trimesh,
     lut: np.ndarray,
@@ -507,6 +610,7 @@ def _render_sub_ortho(
     clip_mask: np.ndarray | None = None,
     front_only: bool = False,
     bucket_outline: bool = False,
+    clay: bool = False,
 ) -> Image.Image:
     """Fast orthographic ray-cast renderer with exact sub-triangle paint evaluation.
 
@@ -560,32 +664,38 @@ def _render_sub_ortho(
         l2 /= np.linalg.norm(l2)
         shade = 0.46 + 0.42 * np.clip((n * l1).sum(1), 0.0, 1.0) + 0.16 * np.clip((n * l2).sum(1), 0.0, 1.0)
 
-        pix_slot = dom[fi].copy()
-        sub_mask = np.array([len(str(codes[f])) > 2 for f in fi], dtype=bool)
-        if sub_mask.any():
-            sm_pos = np.flatnonzero(sub_mask)
-            sm_f = fi[sm_pos]
-            sm_o = orig_flat[ok_idx[sm_pos]]
-            v0 = mesh.vertices[mesh.faces[sm_f, 0]]
-            v1 = mesh.vertices[mesh.faces[sm_f, 1]]
-            v2 = mesh.vertices[mesh.faces[sm_f, 2]]
-            e1 = v1 - v0
-            e2 = v2 - v0
-            h = np.cross(-cd[None, :], e2)
-            det = (e1 * h).sum(1)
-            safe = np.abs(det) > 1e-12
-            inv_det = np.where(safe, 1.0 / np.where(safe, det, 1.0), 0.0)
-            s_vec = sm_o - v0
-            bu = np.clip((s_vec * h).sum(1) * inv_det, 0.0, 1.0)
-            q = np.cross(s_vec, e1)
-            bv = np.clip(((-cd[None, :]) * q).sum(1) * inv_det, 0.0, 1.0)
-            bw = np.clip(1.0 - bu - bv, 0.0, 1.0)
-            for j_loc, (pos_j, f_j) in enumerate(zip(sm_pos, sm_f)):
-                pix_slot[pos_j] = _eval_sub_code(str(codes[f_j]), base, float(bw[j_loc]), float(bu[j_loc]), float(bv[j_loc]))
+        if clay:
+            # Neutral clay albedo with crisp relief shading to disambiguate shadows from dark paint
+            clay_shade = 0.28 + 0.56 * np.clip((n * l1).sum(1), 0.0, 1.0) + 0.20 * np.clip((n * l2).sum(1), 0.0, 1.0)
+            clay_rgb = np.array([0.80, 0.79, 0.77], dtype=np.float32)
+            img[ok_idx] = np.clip(clay_rgb[None, :] * clay_shade[:, None], 0.0, 1.0)
+        else:
+            pix_slot = dom[fi].copy()
+            sub_mask = np.array([len(str(codes[f])) > 2 for f in fi], dtype=bool)
+            if sub_mask.any():
+                sm_pos = np.flatnonzero(sub_mask)
+                sm_f = fi[sm_pos]
+                sm_o = orig_flat[ok_idx[sm_pos]]
+                v0 = mesh.vertices[mesh.faces[sm_f, 0]]
+                v1 = mesh.vertices[mesh.faces[sm_f, 1]]
+                v2 = mesh.vertices[mesh.faces[sm_f, 2]]
+                e1 = v1 - v0
+                e2 = v2 - v0
+                h = np.cross(-cd[None, :], e2)
+                det = (e1 * h).sum(1)
+                safe = np.abs(det) > 1e-12
+                inv_det = np.where(safe, 1.0 / np.where(safe, det, 1.0), 0.0)
+                s_vec = sm_o - v0
+                bu = np.clip((s_vec * h).sum(1) * inv_det, 0.0, 1.0)
+                q = np.cross(s_vec, e1)
+                bv = np.clip(((-cd[None, :]) * q).sum(1) * inv_det, 0.0, 1.0)
+                bw = np.clip(1.0 - bu - bv, 0.0, 1.0)
+                for j_loc, (pos_j, f_j) in enumerate(zip(sm_pos, sm_f)):
+                    pix_slot[pos_j] = _eval_sub_code(str(codes[f_j]), base, float(bw[j_loc]), float(bu[j_loc]), float(bv[j_loc]))
 
-        slot_img[ok_idx] = pix_slot
-        rgb = lut[np.clip(pix_slot, 0, len(lut) - 1)]
-        img[ok_idx] = np.clip(rgb * shade[:, None], 0.0, 1.0)
+            slot_img[ok_idx] = pix_slot
+            rgb = lut[np.clip(pix_slot, 0, len(lut) - 1)]
+            img[ok_idx] = np.clip(rgb * shade[:, None], 0.0, 1.0)
 
     img2d = img.reshape(res, res, 3)
     if bucket_outline:
