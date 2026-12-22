@@ -221,7 +221,8 @@ def cmd_prepare(a: argparse.Namespace) -> int:
 
     # Cavities (mouth pouches, ear canals) are invisible to the cameras Meshy textures from,
     # so their texture is a guess. Measure how enclosed every face is, then give each
-    # enclosed patch one consistent filament instead of per-triangle noise.
+    # enclosed patch one consistent filament instead of per-triangle noise (color that runs in from
+    # the open surface stays: contact gaps between an arm and a shirt have the right texture).
     open_frac, enclosed_log, edit_log = None, [], []
     D.CONTEXT.update(true_lab=res.true_lab, slots=slots)
     if a.enclosed > 0:
@@ -432,6 +433,22 @@ def cmd_prepare(a: argparse.Namespace) -> int:
     P.write_ini(cfg, out / "config.ini")
     P.write_ini({**cfg, "binary_gcode": "0"}, out / "config_stats.ini")
     center = (bx / 2, by / 2)
+    smooth_info = None
+    if getattr(a, "smooth_edges", False):
+        # ragged texture edges -> smooth sub-triangle edges; hand paint and sculpted eyes/mouths stay as they are
+        from indx import edge_smooth as ES
+        codes = np.array(["" if int(s) == int(base) else mmu_code(int(s)) for s in res.face_slot], dtype=object)
+        for i, cd in face_codes.items():
+            codes[i] = cd
+        held = np.zeros(len(codes), bool)
+        held[sorted(hand)] = True
+        for r in feature_rec.values():
+            held[r["faces"]] = True
+        new_codes, smooth_info = ES.smooth_edges(mesh, codes, base, protect=held, hold_detail=False)
+        changed = np.flatnonzero(new_codes != codes)
+        face_codes = {**face_codes, **{int(i): str(new_codes[i]) for i in changed}}
+        print(f"      edge smoothing: {smooth_info['changed_faces']:,} faces in {smooth_info['seconds']} s "
+              f"({smooth_info['split_faces']:,} split at sub-triangle detail)")
     # One project file: geometry + per-triangle filament paint + printer/filament config.
     project = write_painted_3mf(out / f"{name}.3mf", mesh.vertices, mesh.faces, res.face_slot,
                                 name=name, base_extruder=base, bed_center=center, config=cfg,
@@ -675,6 +692,8 @@ def rerun_command(a: argparse.Namespace) -> str:
         parts.append("--clean-regions")
     if getattr(a, "prune_layers", False):
         parts.append("--prune-layers")
+    if getattr(a, "smooth_edges", False):
+        parts.append("--smooth-edges")
     if getattr(a, "place_rot", 0.0):
         parts.append(f"--place-rot {a.place_rot:g}")
     for r in getattr(a, "layer_range", None) or []:
@@ -1748,6 +1767,31 @@ def cmd_snap_seams(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_smooth_edges(a: argparse.Namespace) -> int:
+    """Smooth ragged color edges of any painted 3MF at sub-triangle detail (indx/edge_smooth.py)."""
+    from indx import edge_smooth as ES
+    from indx import sculpt as SC
+    from indx.threemf import read_project
+    src = _find_job_3mf(Path(a.source))
+    out = Path(a.out)
+    if out.resolve() == src.resolve():
+        raise SystemExit("--out must be a new .3mf path (never overwrite your saved project)")
+    pr = read_project(src)
+    mesh = trimesh.Trimesh(pr["vertices"], pr["faces"], process=False)
+    protect = np.zeros(len(mesh.faces), bool)
+    c = mesh.triangles_center
+    for x, y, z, r in _parse_spheres(a.protect):
+        protect |= np.linalg.norm(c - np.array([x, y, z]), axis=1) < r
+    codes, info = ES.smooth_edges(mesh, pr["codes"], pr["base"], smooth_mm=a.smooth, band_mm=a.band,
+                                  thin_mm=a.thin, long_mm=a.long, min_piece_mm2=a.min_piece,
+                                  protect=protect, hold_detail=not a.free_detail, zone_mm=a.zone)
+    print(f"edge smoothing: {info['changed_faces']:,} faces changed in a {info['band_faces']:,}-face band "
+          f"({info['split_faces']:,} split, {info.get('held_faces', 0):,} held) in {info['seconds']} s")
+    n = SC.patch_3mf_paint(src, out, codes, orig_codes=pr["codes"])
+    print(f"wrote {out} ({n:,} triangles updated)")
+    return 0
+
+
 def cmd_mirror_paint(a: argparse.Namespace) -> int:
     """Mirror sub-triangle brush paint from one side of a symmetric 3MF onto the other side."""
     from indx import sculpt as SC
@@ -2173,6 +2217,9 @@ def main() -> int:
                    help="run crease-aware region cleanup (blotch merge, graph cut, sub-nozzle thin removal) before features")
     p.add_argument("--prune-layers", action="store_true",
                    help="merge small low-contrast pieces (<= 30 mm²) that uniquely add a color to >= 3 print layers")
+    p.add_argument("--smooth-edges", action="store_true",
+                   help="smooth ragged color edges at sub-triangle detail (indx/edge_smooth.py); keeps hand paint, "
+                        "eyes/mouths, small pieces and long thin strokes")
 
     q = sub.add_parser("inspect", help="close-up renders: texture / painted / x-ray, with a mm grid")
     q.add_argument("job", help="job folder from prepare")
@@ -2271,6 +2318,20 @@ def main() -> int:
     cp.add_argument("--no-symmetry", action="store_true", help="disable symmetric-detail skip check")
     cp.add_argument("--shell", type=int, help="restrict despeckling to one shell id (0 = largest)")
 
+    se = sub.add_parser("smooth-edges", help="smooth ragged color edges at sub-triangle detail (writes a new 3MF)")
+    se.add_argument("source", help="job folder or painted .3mf")
+    se.add_argument("--out", required=True, help="new .3mf to write")
+    se.add_argument("--smooth", type=float, default=0.35, help="smoothing length in mm (default 0.35)")
+    se.add_argument("--band", type=float, default=1.0, help="faces within this many mm of an edge may change (default 1.0)")
+    se.add_argument("--thin", type=float, default=0.4,
+                    help="strokes and gaps under 2x this width (mm) that are --long or longer are held (default 0.4)")
+    se.add_argument("--long", type=float, default=1.5, help="see --thin (default 1.5 mm)")
+    se.add_argument("--min-piece", type=float, default=4.0, help="pieces under this many mm² are held (default 4)")
+    se.add_argument("--protect", action="append", default=[], help="X,Y,Z,R sphere to leave as it is (repeatable)")
+    se.add_argument("--zone", type=float, default=1.0,
+                    help="also hold faces within this many mm of brush paint and --protect (default 1.0)")
+    se.add_argument("--free-detail", action="store_true",
+                    help="also smooth faces that already carry sub-triangle paint (by default they are hand paint and held)")
     ss = sub.add_parser("snap-seams", help="snap part seams into concave valley floors and/or sub-triangle smooth borders")
     ss.add_argument("source", help="saved .3mf or job folder")
     ss.add_argument("--out", required=True, help="new .3mf path")
@@ -2539,6 +2600,7 @@ def main() -> int:
             "check": cmd_check, "keep-paint": cmd_keep_paint, "propose": cmd_propose, "cut": cmd_cut,
             "sculpt-panels": cmd_sculpt_panels, "clean-paint": cmd_clean_paint,
             "snap-seams": cmd_snap_seams,
+            "smooth-edges": cmd_smooth_edges,
             "audit": cmd_audit, "qa": cmd_qa, "paint-zoom": cmd_paint_zoom, "transfer-paint": cmd_transfer_paint,
             "mirror-paint": cmd_mirror_paint, "add-supports": cmd_add_supports,
             "halftone": cmd_halftone, "remove-bg": cmd_remove_bg,

@@ -72,7 +72,7 @@ def write_painted_3mf(path: Path, vertices: np.ndarray, faces: np.ndarray, face_
 
     def attr(i: int, e: int) -> str:
         if i in face_codes:                      # hand paint kept verbatim (may be sub-triangle detail)
-            return f' slic3rpe:mmu_segmentation="{face_codes[i]}"'
+            return f' slic3rpe:mmu_segmentation="{face_codes[i]}"' if face_codes[i] else ""
         return f' slic3rpe:mmu_segmentation="{codes[e]}"' if e != base_extruder else ""
 
     t_lines = "\n".join(

@@ -60,15 +60,37 @@ def enclosed_components(mesh: trimesh.Trimesh, enclosed: np.ndarray) -> np.ndarr
     return np.where(enclosed, comp, -1)
 
 
+def _continues_open_color(mesh: trimesh.Trimesh, labels: np.ndarray, enclosed: np.ndarray) -> np.ndarray:
+    """Enclosed faces in a same-color region that shares an edge with an open face of that color."""
+    from scipy import sparse
+    from scipy.sparse.csgraph import connected_components
+    adj = mesh.face_adjacency
+    same = labels[adj[:, 0]] == labels[adj[:, 1]]
+    inside = same & enclosed[adj[:, 0]] & enclosed[adj[:, 1]]
+    n = len(labels)
+    g = sparse.coo_matrix((np.ones(inside.sum()), (adj[inside, 0], adj[inside, 1])), shape=(n, n))
+    _, region = connected_components(g, directed=False)
+    rim = same & (enclosed[adj[:, 0]] != enclosed[adj[:, 1]])
+    rim_faces = np.where(enclosed[adj[rim, 0]], adj[rim, 0], adj[rim, 1])
+    touches = np.zeros(region.max() + 1, bool)
+    touches[region[rim_faces]] = True
+    return enclosed & touches[region]
+
+
 def unify_enclosed(mesh: trimesh.Trimesh, labels: np.ndarray, open_frac: np.ndarray, threshold: float = 0.15,
                    min_area_mm2: float = 1.0, keep: set[int] | None = None) -> tuple[np.ndarray, list[dict]]:
     """Give each enclosed patch one filament: its area-weighted majority.
 
     The texture inside a cavity is a guess, so per-triangle matching there only adds
-    noise and tool changes. Faces on `keep` slots (e.g. white teeth) are left alone.
+    noise and tool changes. Faces on `keep` slots (e.g. white teeth) are left alone, and
+    so is color that runs in unbroken from the open surface next to the patch: where an
+    arm presses on a shirt, the arm's hidden side is skin in the texture and the shirt's
+    is black, and one majority painted the arm black (bellsprout, 2026-12-21).
     """
     keep = keep or set()
-    comp = enclosed_components(mesh, open_frac < threshold)
+    enclosed = open_frac < threshold
+    comp = enclosed_components(mesh, enclosed)
+    continued = _continues_open_color(mesh, labels, enclosed)
     area = mesh.area_faces
     out = labels.copy()
     log = []
@@ -77,11 +99,12 @@ def unify_enclosed(mesh: trimesh.Trimesh, labels: np.ndarray, open_frac: np.ndar
         a = area[m].sum()
         if a < min_area_mm2:
             continue
-        cand = m & ~np.isin(labels, list(keep))
+        voters = m & ~np.isin(labels, list(keep))
+        cand = voters & ~continued
         if not cand.any():
             continue
-        vals, inv = np.unique(labels[cand], return_inverse=True)
-        major = vals[np.bincount(inv, weights=area[cand]).argmax()]
+        vals, inv = np.unique(labels[voters], return_inverse=True)
+        major = vals[np.bincount(inv, weights=area[voters]).argmax()]
         changed = cand & (labels != major)
         out[changed] = major
         if changed.any():
