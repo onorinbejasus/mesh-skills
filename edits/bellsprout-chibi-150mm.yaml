@@ -1,0 +1,93 @@
+# bellsprout-chibi-sculpt.glb at --height 150 (no hanging loop), printer indx.
+# Blush = red hatch strokes only (the user: "one of the important parts"). The auto match also used
+# Red for shaded skin (ears, hairline, elbows, under the jaw) and the lower irises; those go back first.
+edits:
+  - name: red only in the blush (shading, ears, hairline, irises, mouth go back)
+    region: {box: {min: [-60, -60, -1], max: [60, 60, 200]}}
+    only: [red]
+    reclassify: {slots: [peach, black]}
+  - name: jaw stubble -> skin
+    region: {box: {min: [-15, -30, 85], max: [35, 10, 112]}, thick: 5}
+    only: [dark green]
+    to: peach
+  # Texture margin (dE to peach - dE to red), smoothed: the pink oval sits at ~5-15, the hatch strokes above.
+  # 18 keeps the strokes as strokes (10 fills the oval solid, 24 drops most strokes).
+  - name: blush strokes, right cheek
+    region: {box: {min: [3, -27, 93], max: [27, -12, 112]}, thick: 5, closer: {to: red, than: peach, by: 18, smooth: 1}}
+    only: [peach]
+    to: red
+  - name: blush strokes, left cheek
+    region: {box: {min: [-14, -25, 90], max: [3, -8, 104]}, thick: 5, closer: {to: red, than: peach, by: 18, smooth: 1}}
+    only: [peach]
+    to: red
+  - name: smile line under the mustache stays skin (0.3 mm wide, too thin to print)
+    region: {view: front, rect: [3, 93.5, 15.5, 99.8]}
+    only: [red]
+    to: peach
+  # Shirt collar meets the neck on the right side in a ragged sawtooth; the texture edge there is a clean curve.
+  - name: collar-neck edge, right side
+    region: {view: front, rect: [5, 85.5, 14.5, 89.4], depth: [-25, -2], normal: {dir: [0, -1, 0], min: 0.3}}
+    reclassify: {slots: [peach, black]}
+    smooth: 2
+  # Meshy baked the stubble as a grey shadow under the jaw; it matched Black and printed as a beard-like
+  # band (the "jaw blotch"). Downward-facing jaw faces only, so the mustache (y < -21), sideburns and
+  # shirt collar (faces up) keep their color; the bellsprout's mouth is excluded.
+  - name: stubble shadow under the jaw -> skin
+    region: {box: {min: [-14, -21, 87.5], max: [36, -3, 94.8]}, normal: {dir: [0, 0, -1], min: 0.2}, thick: 5,
+             outside: {sphere: {center: [-11.6, -17.8, 90], radius: 6.5}}}
+    only: [black]
+    to: peach
+  - name: stubble shadow on the far jaw corner -> skin
+    region: {box: {min: [18, -18, 94], max: [30, -8, 99.5]}, normal: {dir: [0, 0, -1], min: 0.2}, thick: 5}
+    only: [black]
+    to: peach
+  # Bellsprout stem and roots: brown in the texture (no brown loaded); its highlights matched skin and
+  # left green/skin mottling. One color: Dark Green (closest loaded to #73563C, dE ~21; same as the leaves).
+  - name: roots below the fist -> one color
+    region: {box: {min: [-18, -19, 34], max: [1, -10, 48.5]}}
+    only: [peach]
+    to: dark green
+  - {name: stem above the fist 1, region: {sphere: {center: [-9.55, -13.6, 61.0], radius: 3}}, only: [peach], to: dark green}
+  - {name: stem above the fist 2, region: {sphere: {center: [-10.45, -13.25, 62.5], radius: 3}}, only: [peach], to: dark green}
+  - {name: stem above the fist 3, region: {sphere: {center: [-10.9, -12.8, 64.0], radius: 3}}, only: [peach], to: dark green}
+  - {name: stem above the fist 4, region: {sphere: {center: [-11.65, -12.1, 65.5], radius: 3}}, only: [peach], to: dark green}
+  - {name: stem above the fist 5, region: {sphere: {center: [-12.6, -11.5, 67.0], radius: 3}}, only: [peach], to: dark green}
+  - {name: stem above the fist 6, region: {sphere: {center: [-13.3, -11.1, 68.5], radius: 3}}, only: [peach], to: dark green}
+  # Jeans: Meshy's tan stitching came out as ragged sub-millimetre lines, plus green specks bled from the stem.
+  - name: jeans and shoes below the hands -> no skin or green
+    region: {box: {min: [-40, -40, 0], max: [40, 40, 26.5]}}
+    only: [peach, dark green]
+    to: black
+  - name: jeans beside the hands -> no skin or green
+    region: {box: {min: [-16, -12, 26.5], max: [22, 12, 35]}}
+    only: [peach, dark green]
+    to: black
+  # v6 review (the user's screenshots, 2026-12-21).
+  # The roots box and stem spheres above also reached the fist's underside and top (skin in the texture).
+  # The fist is 8-20 mm thick there; the stem is under 6 mm.
+  - name: fist underside and top stay skin
+    region: {box: {min: [-16, -20, 46], max: [-2, -6, 62]}, thick: 8, closer: {to: peach, than: dark green, by: 0}}
+    only: [dark green]
+    to: peach
+  - name: thumb top beside the stem stays skin (faces along the stem's axis are thumb, not stem)
+    region: {sphere: {center: [-8.6, -13.8, 59.3], radius: 3}, normal: {dir: [-0.5, 0.2, 0.84], min: 0.45},
+             closer: {to: peach, than: dark green, by: 0}}
+    only: [dark green]
+    to: peach
+  # Baked shading that matched Black: a crease between the leaves, a spot under the chin, and the creases
+  # where the fingers and thumb meet the stem. jobs/_bellsprout/dark_specks.py gives each face the slot
+  # number of the color around it (same mesh and face order as v6).
+  - name: shading specks -> skin
+    region: {labels: {file: jobs/_bellsprout/dark_specks.npy, ids: [3]}}
+    only: [black]
+    to: peach
+  - name: shading specks -> leaf green
+    region: {labels: {file: jobs/_bellsprout/dark_specks.npy, ids: [4]}}
+    only: [black]
+    to: dark green
+  # Shirt logo removed (the user, 2026-12-21): Meshy blurred the concept's pink lettering into scattered white
+  # slivers that read as nothing, and it cost ~110 tool changes. The box holds only shirt black and logo white.
+  - name: shirt logo -> plain shirt
+    region: {box: {min: [8, -18, 67], max: [26, -6, 83]}}
+    only: [white]
+    to: black

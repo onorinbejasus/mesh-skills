@@ -22,6 +22,10 @@ A multi-tool FDM 3D-printing pipeline and agent-skill suite for turning textured
   - Auto-written as `REVIEW.html` / `CUT.html` (or built for any custom stage job via `dashboard`) with a live spool-swap checklist, interactive before/after comparison slider, inline SVG 10 mm Z-band tool-change chart, check violations, and `--embed-images` portable mode for phone/iPad use next to the printer.
 - **Printable calibration scan mat & photo-to-Fusion reverse engineering (`scan-sheet`, `scan-measure`, `indx/scan_measure.py`)**
   - Generates a 300 DPI printable US Letter/A4 calibration mat (`100.0 mm` caliper verification bar + 4 concentric bullseye fiducials + orientation dot), rectifies tilted/rotated/shaded phone photos into true-scale mm orthophotos, extracts silhouette/hole contours with circle fits and 1:1 mm SVGs, and pairs with native macOS **Autodesk Fusion 360** MCP for parametric modeling.
+- **3-Stage Paint-QA Gate & evolutionary Gemini brainstorm swarm (`qa`, `indx/semantic_audit.py`, `indx/audit_vlm.py`, `tools/swarm.py`)**
+  - Combines deterministic seam hotspots (Stage 1), zero-cost CPU **multi-hit Embreex depth peeling**, outward-normal **contact-zone ray mining**, and **hemisphere AO cavity mining** (Stage 2) with **occluder-culled `4×4` macro sheets** (`qa_macro_sheet.png` with slate-blue cutaway background + filament hex legend) and an **8-view exterior sweep** (`qa_exterior_8views.png`).
+  - Works in **two modes**: (1) **Agent-native / offline (`--no-vlm`, \$0 API)** for Claude Code, Antigravity, or any vision agent to inspect the sheets directly and pull on-demand 3-panel `Wide | Macro Paint | Macro Clay 3D` strips (`--verify M2,M6`), or (2) **Autonomous Gemini VLM mode** (Flash-Lite tile screening → stronger Boss Paint+Clay arbitration, ~\$0.01–\$0.02/model).
+  - Includes [`tools/swarm.py`](tools/swarm.py) for running multi-round Gemini Flash-Lite + Pro/Hydrogen "mass-layoff" engineering brainstorm swarms with explicit context caching and cost tracking.
 - **Sculpted-mesh panel, relief-alignment & paint-audit tools (`sculpt-panels`, `clean-paint`, `mirror-paint`, `snap-seams`, `audit`)**
   - Segments untextured sculpted models along concave grooves/sharp creases, extracts raised sculpted features (eyebrows, eyelashes, embossed lettering) via detrended screened-Poisson bump height (`indx/sculpt.py`), and measures paint-vs-geometry coverage, spill, tip-to-tip span, and L/R symmetry.
   - Snaps misplaced seams onto concave valley floors with `PyMaxflow` min-cut and applies depth-3 PrusaSlicer sub-triangle border smoothing (`indx/seams.py`, `indx/subpaint.py`).
@@ -87,24 +91,29 @@ Edit [`config/printers/indx.yaml`](config/printers/indx.yaml) or [`config/printe
 # 1. Colorize a textured GLB for your loaded spools
 .venv/bin/python indx_pipeline.py prepare model.glb --height 140 --printer indx --out jobs/model-140mm-indx
 
-# 2. Inspect details up close on a mm grid
+# 2. Run the 3-stage Paint-QA Gate (offline $0 for any vision agent, or live Gemini VLM)
+.venv/bin/python indx_pipeline.py qa jobs/model-140mm-indx --no-vlm
+.venv/bin/python indx_pipeline.py qa jobs/model-140mm-indx --verify M2,M6   # offline Wide|Paint|Clay strips
+GEMINI_API_KEY="..." .venv/bin/python indx_pipeline.py qa jobs/model-140mm-indx
+
+# 3. Inspect details up close on a mm grid
 .venv/bin/python indx_pipeline.py inspect jobs/model-140mm-indx --angles
 
-# 3. Preserve hand-painting edits made in PrusaSlicer
+# 4. Preserve hand-painting edits made in PrusaSlicer
 .venv/bin/python indx_pipeline.py keep-paint jobs/model-140mm-indx jobs/model-140mm-indx/model-140mm-indx.3mf \
   --out overrides/model-140mm.npz
 
-# 4. Add color-matched FDM modeled supports for true mid-air starting islands only
+# 5. Add color-matched FDM modeled supports for true mid-air starting islands only
 .venv/bin/python indx_pipeline.py add-supports jobs/model-140mm-indx --out jobs/model-140mm-sup --islands-only
 
-# 5. Or add full bed-grounded contour fins + braced pillars (or 0-gap PETG on slot 8)
+# 6. Or add full bed-grounded contour fins + braced pillars (or 0-gap PETG on slot 8)
 .venv/bin/python indx_pipeline.py add-supports jobs/model-140mm-indx --out jobs/model-140mm-sup --auto --contact gap
 .venv/bin/python indx_pipeline.py add-supports saved.3mf --out saved-sup.3mf --auto --contact dissimilar --slot 8
 
-# 6. Cut difficult limbs into pinned parts
+# 7. Cut difficult limbs into pinned parts
 .venv/bin/python indx_pipeline.py cut jobs/model-140mm-indx --detach=30,1,95 --detach=-30,1,95
 
-# 7. Clean and mirror sub-triangle paint on sculpted models
+# 8. Clean and mirror sub-triangle paint on sculpted models
 .venv/bin/python indx_pipeline.py sculpt-panels saved.3mf --out panels.npy --groove-deg 12 --crease-deg 30
 .venv/bin/python indx_pipeline.py clean-paint saved.3mf --out clean.3mf --regions panels.npy --despeck 0.5
 .venv/bin/python indx_pipeline.py mirror-paint clean.3mf --out mirrored.3mf --from left --mirror-x 0
@@ -128,18 +137,18 @@ The unit test suite runs completely hermetically (no printer, GPU, or Blender re
 
 | Path | Description |
 |---|---|
-| `indx_pipeline.py` | Main CLI entry point (`prepare`, `inspect`, `segment`, `propose`, `keep-paint`, `check`, `cut`, `settings`, `audit`, `paint-zoom`, `transfer-paint`, `sculpt-panels`, `clean-paint`, `snap-seams`, `mirror-paint`, `add-supports`, `halftone`, `remove-bg`, `layer-tools`, `gcode-face`, `layer-saver`, `fold-edges`, `merge-save`, `engraved-text`, `dashboard`, `scan-sheet`, `scan-measure`) |
+| `indx_pipeline.py` | Main CLI entry point (`prepare`, `inspect`, `segment`, `propose`, `keep-paint`, `check`, `cut`, `settings`, `audit`, `qa`, `paint-zoom`, `transfer-paint`, `sculpt-panels`, `clean-paint`, `snap-seams`, `smooth-edges`, `mirror-paint`, `add-supports`, `halftone`, `remove-bg`, `layer-tools`, `gcode-face`, `layer-saver`, `fold-edges`, `merge-save`, `engraved-text`, `dashboard`, `scan-sheet`, `scan-measure`) |
 | `indx/colorize.py` | Mesh loading, subdivision, UV sampling, shading-tolerant CIEDE2000 matching, smoothing, and island cleanup |
 | `indx/regionpaint.py`, `indx/outline.py`, `indx/meshrefine.py`, `indx/paint_metrics.py` | Crease-aware region cleanup, solo-layer tool-change pruning, sculpt-driven eyes & mouth cavities, conforming sliver bisection, and quantitative paint metrics |
 | `indx/clean_seams.py`, `indx/sculpt.py`, `indx/seams.py`, `indx/details.py`, `indx/segment.py`, `indx/labeling.py` | Bridge-color suppression, depth-4 Gaussian sub-triangle projection, groove-panel & bump-height pad extraction, valley-floor min-cut seam snapping, region edits, and labeling |
 | `indx/engrave.py`, `indx/review_html.py`, `indx/scan_measure.py` | Half-depth engraved text painting, G-code outer-wall & layer-tool auditing, offline `REVIEW.html` / `CUT.html` dashboards, and printable calibration scan mat + photo metrology |
 | `indx/supports.py`, `indx/cut.py`, `indx/trim.py`, `indx/halftone.py` | FDM modeled supports, multi-part cutting with alignment pins, Z-height top test trims, and continuous-tone halftone G-code |
 | `indx/threemf.py`, `indx/userpaint.py`, `indx/subpaint.py`, `indx/prusa_profiles.py` | PrusaSlicer 2.x/3.0 `.3mf` I/O, `mmu_segmentation` codec, hand-zone merge & slot-preset checks, and preset flattening |
-| `indx/audit.py`, `indx/check.py`, `indx/visibility.py`, `indx/propose.py`, `indx/bgremove.py` | Paint-hotspot & floating sub-triangle dust audits, automated paint/feature regression checks, cavity openness ray-casting, and GPU AI proposals / background removal |
+| `indx/audit.py`, `indx/semantic_audit.py`, `indx/audit_vlm.py`, `indx/check.py`, `indx/visibility.py`, `indx/propose.py`, `indx/bgremove.py` | Paint-hotspot & floating sub-triangle dust audits, 3-stage Paint-QA Gate (depth-peeled occluder culling, contact-zone & AO mining, Paint+Clay strips, optional Gemini VLM triage), automated paint/feature regression checks, cavity openness ray-casting, and GPU AI proposals / background removal |
 | `indx/filament_catalog.py`, `indx/filament_cal_tests.py`, `indx/bgcode_thumb.py`, `indx/prusalink.py` | Filament calibration test generators, `.bgcode` 3D thumbnails, and PrusaLink upload-only helpers |
 | `indx/blender_preview.py`, `indx/blender_closeup.py` | Headless Blender preview and mm-grid close-up renderers |
 | `config/` | Printer profiles (`printers/*.yaml`) and calibrated spool catalog (`filament_library.yaml`) |
 | `edits/`, `parts/` | Per-model YAML paint edit, `features:`, and part-check rules |
-| `tools/` | Filament calibration CLI (`filament_cal.py`), G-code post-processors, and remote GPU segmentation service/MCP (`gojo_seg/serve.py`, `gojo_mcp.py`) |
-| `tests/` | Hermetic unit test suite (`114` tests) |
+| `tools/` | Filament calibration CLI (`filament_cal.py`), evolutionary Gemini brainstorm swarm (`swarm.py`), G-code post-processors, and remote GPU segmentation service/MCP (`gojo_seg/serve.py`, `gojo_mcp.py`) |
+| `tests/` | Hermetic unit test suite (`128` tests) |
 | `.agents/skills/`, `.claude/` | Unified agent skills (symlinked into `.claude/skills/`) and `job-runner` subagent |

@@ -91,6 +91,20 @@ PY inspect jobs/NAME --center=0,-10,177 --size 10 --section "y>-9" --panels pain
 ```
 Use `--center=` with `=` when the first number is negative.
 
+### Pre-delivery 3-Stage Paint-QA Gate (`qa`)
+Catches the exact defects that full-body previews and valley-only heuristics miss—large bleeds tucked behind held props/limbs (depth-peeled with the foreground occluder stripped), tight grip contact bleeds, and deep AO cavities under chins/collars/sleeves:
+```bash
+# 1. Agent-native / offline mode ($0 API, ~10s CPU) — for Antigravity, Claude Code, Codex, or manual review:
+PY qa jobs/NAME --no-vlm                                     # writes qa_exterior_8views.png, qa_macro_sheet.png, QA_REPORT.md;
+                                                             # verdict NEEDS REVIEW: no judge ran, so you (or the agent) judge the sheets
+PY qa jobs/NAME --verify M2,M6,M7                            # renders offline 3-panel Wide | Macro Paint | Macro Clay 3D strips (~1-2s)
+
+# 2. Autonomous Gemini VLM mode (~$0.01-$0.02/model; exits 1 on Boss-confirmed defects):
+GEMINI_API_KEY="..." PY qa jobs/NAME                         # Flash-Lite tile screen -> Hydrogen Boss Paint+Clay verification
+GEMINI_API_KEY="..." PY qa jobs/NAME --boss-model 3.8-flash  # faster/cheaper Boss tier
+```
+Tiles with a **pink badge** (`OCC-CULLED`) have foreground props intentionally stripped over a **slate-blue background** (empty space, never white filament). `qa` also accepts any standalone `.3mf` path in place of `jobs/NAME`.
+
 ### Macro paint audit & enlarged painting (`audit` / `paint-zoom` / `transfer-paint`)
 Small bleeds on undersides, strap creases, and recessed joints are easy to miss at print scale and jump out immediately when enlarged:
 ```bash
@@ -234,6 +248,20 @@ in PrusaSlicer. The default Ø2 mm fits a piece of 1.75 mm filament.
 | `--free-main` | Let the main part rotate too (default: it stays upright) |
 | `--out`, `--no-render`, `--no-slice` | As for prepare |
 
+## 5c. Parts printed separately (optional)
+For something too thin or fiddly to print on the figure, such as glasses, and better glued on afterwards.
+There is no command for this yet. Copy the scripts of the worked example, `jobs/_bellsprout/glasses/`
+(described in [bellsprout-chibi.md](bellsprout-chibi.md)):
+1. **Fit to the final print file**, the user's last save. Its vertices are already in model mm.
+2. **Work in the feature's own axes.** The bellsprout's head is tilted and turned, so the glasses are drawn across
+   the eyes, up the face and out of the face, with both eye centers as the origin.
+3. **Measure what is in the way** with a depth map and cross-sections, and cut the part back where the figure
+   (or a prop pressed against it) already is.
+4. **Design for the bed.** If every piece is a straight extrusion along one axis, it can lie flat with no
+   supports. Check each layer for pieces that start in mid-air.
+5. **Check collisions both ways:** no sampled point inside the figure, and a gap of about 0.15 mm at the glue points.
+6. **Show it on the figure** from the front, above and both sides before printing.
+
 ## 6. Print
 Open the newest job's `.3mf`, check the paint, orientation and supports, slice, and send it to the
 printer yourself.
@@ -250,6 +278,8 @@ PY settings jobs/NAME --out jobs/NAME-bust --keep-above 100
 PY sculpt-panels SAVED.3mf --out panels.npy --groove-deg 12 --crease-deg 30 --dilate 7
 PY clean-paint SAVED.3mf --out CLEAN.3mf --regions panels.npy --despeck 0.5 --keep-slots 1
 PY snap-seams SAVED.3mf --out SNAPPED.3mf --band 0.75 --subpaint 3       # valley-floor min-cut + depth-3 sub-triangle polish
+PY smooth-edges SAVED.3mf --out SMOOTH.3mf    # ragged texture edges -> smooth sub-triangle edges (keeps brush paint, strokes, eyes)
+#   in prepare: --smooth-edges (hand paint from --overrides and eyes/mouths from features:, plus 1 mm around them, are held)
 PY mirror-paint SAVED.3mf --out MIRRORED.3mf --from left --mirror-x 0
 # FDM modeled breakaway supports (ribbed pillars, contour fins, X-trusses; keeps paint byte for byte):
 PY add-supports jobs/NAME --out jobs/NAME-sup --islands-only         # only true mid-air starting islands (pair with PrusaSlicer auto-supports)

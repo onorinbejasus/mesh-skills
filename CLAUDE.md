@@ -40,10 +40,11 @@ Parallel 2-printer splits: when a model separates into a `<= 5`-color flat-backe
 
 ## Layout
 - `config/printers/*.yaml`: active printer profiles & loaded spools (`indx.yaml`, `xl-025.yaml`; previous layouts in `config/printers/history/`). Ask the user to update when spools change; don't guess. `config/filament_library.yaml` holds calibrated spool specs.
-- `indx_pipeline.py`: main CLI (`prepare`, `inspect`, `segment`, `propose`, `keep-paint`, `check`, `cut`, `settings`, `audit`, `paint-zoom`, `transfer-paint`, `sculpt-panels`, `clean-paint`, `snap-seams`, `mirror-paint`, `add-supports`, `halftone`, `remove-bg`, `layer-tools`, `gcode-face`, `layer-saver`, `fold-edges`, `merge-save`, `engraved-text`, `dashboard`, `scan-sheet`, `scan-measure`).
+- `indx_pipeline.py`: main CLI (`prepare`, `inspect`, `segment`, `propose`, `keep-paint`, `check`, `cut`, `settings`, `audit`, `qa`, `paint-zoom`, `transfer-paint`, `sculpt-panels`, `clean-paint`, `snap-seams`, `smooth-edges`, `mirror-paint`, `add-supports`, `halftone`, `remove-bg`, `layer-tools`, `gcode-face`, `layer-saver`, `fold-edges`, `merge-save`, `engraved-text`, `dashboard`, `scan-sheet`, `scan-measure`).
 - `indx/colorize.py`: load, orient, scale, subdivide, sample texture, k-means color regions, filament choice, smoothing, island cleanup.
 - `indx/regionpaint.py`, `indx/outline.py`, `indx/meshrefine.py`, `indx/paint_metrics.py`: relative sculpted-line detection, shading-blotch merge, crease-aware graph cut, sub-nozzle thin cleanup, solo-layer tool-change pruning (`merge_layer_savers`), sliver bisection, and sculpt-driven eye/mouth-cavity painting.
-- `indx/clean_seams.py`, `indx/seams.py`, `indx/sculpt.py`, `indx/audit.py`: anti-aliasing bridge suppression, Gaussian sub-triangle projection, valley-floor min-cut seam snapping, detrended bump-height pads, and macro/floating-dust audits.
+- `indx/edge_smooth.py`: ragged color edges on smooth surfaces -> smooth sub-triangle edges (`smooth-edges`, `prepare --smooth-edges`): screened-Poisson vertex field over a 1 mm band, area kept per color; holds hand paint and eyes/mouths plus 1 mm around them, pieces < 4 mm² and long strokes/gaps < 0.8 mm wide (blush hatching).
+- `indx/clean_seams.py`, `indx/seams.py`, `indx/sculpt.py`, `indx/audit.py`, `indx/semantic_audit.py`, `indx/audit_vlm.py`: anti-aliasing bridge suppression, Gaussian sub-triangle projection, valley-floor min-cut seam snapping, detrended bump-height pads, macro/floating-dust audits, and the 3-stage Paint-QA Gate (depth-peeled occluder culling, contact-zone & AO cavity mining, Paint+Clay verification strips, and optional two-tier Gemini VLM judge).
 - `indx/engrave.py`: depth-based half-depth engraved lettering (`paint_engraved_text`), per-layer tool-visit reports (`layer_tool_report`), and front-wall G-code verification renders (`render_gcode_face`).
 - `indx/review_html.py`: self-contained offline `REVIEW.html` / `CUT.html` dashboard with live spool-swap diffs, before/after sliders, and 10 mm Z-band tool-change charts.
 - `indx/scan_measure.py`: printable 1:1 calibration scan mat PDF/PNG (`scan-sheet`) and perspective-rectified photo metrology (`scan-measure`) outputting true-mm contours, circle fits, and 1:1 SVGs for Fusion 360.
@@ -73,6 +74,8 @@ decimation leaves long slivers that make drawn edges ragged). Panels: `panels.py
 
 Each job writes `NAME.3mf` (open this in PrusaSlicer), `preview.png`, `REVIEW.md`, `REVIEW.html` (interactive offline dashboard with live spool-swap checklist against `config/printers/*.yaml`, 10 mm Z-band tool-change chart, and optional before/after slider via `indx_pipeline.py dashboard`), and `report.json`.
 After a run, show the user the preview and the REVIEW.md / REVIEW.html numbers: time, grams per slot, tool changes, mean dE, spool swaps needed, and warnings.
+After every job update, regenerate the dashboard against the previous version (`indx_pipeline.py dashboard JOB
+--compare-job PREV --printer P`) and open its REVIEW.html in the browser pane for the user (the user's request, 2026-12-21).
 
 **The workflow for any model** (6 stages: auto, review, rules, user strokes, keep-paint, hand off) is
 the table at the top of the `enhance-paint-details` skill. The user's command guide is `docs/WORKFLOW.md`;
@@ -90,6 +93,8 @@ Use the `enhance-paint-details` skill (`.claude/skills/enhance-paint-details/SKI
   (enclosure) panels; `--angles` for a 3x3 orbit; `--section "y>-9"` for a cutaway.
 - `prepare` measures per-face openness (`indx/visibility.py`, needs embreex) and gives enclosed
   cavities one filament (`--enclosed 0.15`, 0 = off). Meshy's texture inside cavities is a guess.
+  Color that runs in unbroken from the open surface is kept: hidden contact sides (an arm pressed on a shirt)
+  have the right texture, and a patch-wide majority painted bellsprout's arms and leaves shirt-black.
 - `prepare --edits edits/<model>-<height>mm.yaml` applies targeted region edits (`indx/details.py`).
 - `indx_pipeline.py segment JOB --center=... --radius R` splits a feature into numbered patches along
   texture/shape edges (`indx/segment.py`). `prepare --parts parts/<model>-<height>mm.yaml` assigns named
@@ -130,6 +135,7 @@ down. The user sands the print's ragged edge to the same height and glues. `show
 - **Floating sub-triangle dust (`indx/audit.py` Check #5):** Raw Meshy `color-transfer.3mf` files hide thousands of `< 50%` sub-triangle confetti faces invisible to dominant-slot checks; Check #5 flags any sub-tri face with a minor slot (`>= 1.5%`) absent from its 1-ring vertex neighbors' dominant slots.
 - **Four recurring blind spots from user `v8` hand-paint diffs:** (1) overhanging **upper-eyelid undersides** between lash ridge and eyeball need dark lash fill and upward-tilted below-eye inspection views; (2) **limb-on-clothing contact undersides** (hands/arms on sweaters/pants) need low upward-looking underside renders; (3) **bangs/hair sidewall pulls** must stop strictly above the forehead concave crease, with `±60°` three-quarter hairline checks; (4) never use coarse axis-aligned boxes to recolor features (they stamp onto adjacent hair/tree) — use connected components, concave cuts, or `extract_sculpted_pad`.
 - **Sandbox rendering:** Headless Blender can segfault inside the sandbox; pure-Python Embreex raycasting (`indx.audit._render_sub_ortho`) renders exact sub-triangle paint cleanly in seconds.
+- **Pre-delivery 3-Stage Paint-QA Gate (`indx_pipeline.py qa`, `indx/semantic_audit.py`, `indx/audit_vlm.py`):** Before handing any painted `.3mf` back to the user, run `.venv/bin/python indx_pipeline.py qa JOB --no-vlm` (~10s CPU, \$0 API) (its verdict is NEEDS REVIEW: no judge ran, you are the judge) and visually inspect `qa/qa_exterior_8views.png` + `qa/qa_macro_sheet.png` (pink-badged tiles strip blocking props like held staffs/limbs on a slate-blue background so hidden forearm/sleeve/grip bleeds jump out immediately). Run `indx_pipeline.py qa JOB --verify M2,M6` to render offline 3-panel `Wide | Macro Paint | Macro Clay 3D` strips on any suspect tile, or omit `--no-vlm` (with `GEMINI_API_KEY`) for autonomous Flash-Lite → Boss VLM gating (~$0.01–$0.02/model). `tools/swarm.py` runs evolutionary multi-round Gemini brainstorming swarms.
 
 ## The user's hand painting is authoritative
 The user may repaint in PrusaSlicer and save over a job's 3MF. **Never overwrite that.** `prepare`
@@ -198,6 +204,10 @@ Tested on roar and on the kneeling figurine (`jobs/manfig-120mm-xl-cut-ai`, wher
   3. **Smoothstep interior glue clearance:** Keep `0.00 mm` gap at the outer perimeter rim seam and smoothly recess the interior mating cap by `0.20 mm` (`0.6–3.2 mm` inward) so parts seat flush without binding.
   4. **Cyclic vertex alignment for sub-triangle paint:** `manifold3d` cyclically rotates `(v0, v1, v2)` on ~80% of untouched triangles, which would rotate PrusaSlicer `mmu_segmentation` quadtree splits by 120°. Roll each matched face's vertex indices back to the original `(v0, v1, v2)` order before copying/remapping sub-triangle codes.
   5. **Coaxial `NegativeVolume` pin holes + printable pins:** Build `Ø2.5 mm` cylinders along the assembly slide axis in the shared pre-transform frame, apply each part's rotation/shift, and print `Ø2.25 mm` chamfered pins `1.5 mm` shorter than total socket depth so pins never bottom out.
+
+**Add-on parts printed separately** (glasses etc., too thin to print on the figure): fit them to the user's final save in
+the feature's own axes, as extrusions along one axis so they lie flat without supports. Method in `docs/WORKFLOW.md` 5c,
+worked example `docs/bellsprout-chibi.md` (scripts `jobs/_bellsprout/glasses/`, local only).
 
 ## Getting models from Meshy
 Use the `meshy` skill. Confirm paid stages with the user before spending credits.

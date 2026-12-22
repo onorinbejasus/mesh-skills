@@ -1292,3 +1292,153 @@ filaments:
         - at: 2026-12-16 21:00
           event: init
           detail: Bootstrapped from Polymaker PLA - INDX (user)
+  polymaker-pla-matte-earth-brown:
+    brand: Polymaker
+    material: PLA Matte
+    base_material: PLA
+    color_name: Earth Brown
+    color_hex: '#7C594A'
+    color_measured: false
+    recommended:
+      nozzle_min_c: 200
+      nozzle_max_c: 230
+      bed_min_c: 35
+      bed_max_c: 60
+    physical:
+      diameter_mm: 1.75
+      density_g_cm3: 1.31
+      cost_per_kg: 19.99
+      spool_weight_g: 145.0
+      abrasive: false
+      drying: 45-50°C for 4-6h
+      transmission_distance_mm: null
+    notes: 'Polymaker Panchroma Matte PLA Earth Brown; spool-printed catalog hex #7C594A & TD 0.2 (unmeasured
+      swatch); XL 0.25mm settings copied from calibrated Polymaker PLA Matte Peach
+
+      [2026-12-21 16:51 xl-025] Copied Polymaker Matte Peach''s calibrated XL 0.25mm values; not individually
+      tested on this spool'
+    updated_at: 2026-12-21 16:51
+    created_at: 2026-12-21 16:51
+    calibrations:
+      xl-025:
+        preset_name: Polymaker PLA Matte Earth Brown @XL - Cryo
+        base_preset: Polymaker PolyTerra PLA @XL
+        base_source: vendor
+        status: tuned
+        tuned:
+          temperature: 225
+          first_layer_temperature: 230
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.99
+          pressure_advance: 0.07
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 8.3
+          idle_temperature: 70
+        history:
+        - at: 2026-12-21 16:51
+          event: init
+          detail: Bootstrapped from Polymaker PolyTerra PLA @XL (vendor)
+        - at: 2026-12-21 16:51
+          event: apply
+          detail: 'temperature: 215 -> 225; first_layer_temperature: 225 -> 230; bed_temperature: 35 ->
+            35; first_layer_bed_temperature: 35 -> 35; extrusion_multiplier: 1.0 -> 0.99; pressure_advance:
+            0.08 -> 0.07; retract_length: 0.8 -> 0.4; retract_speed: None -> 40; max_volumetric_speed:
+            17.0 -> 8.3; idle_temperature: 70 -> 70 | Copied Polymaker Matte Peach''s calibrated XL 0.25mm
+            values; not individually tested on this spool'
+      indx:
+        preset_name: Polymaker PLA Matte Earth Brown - INDX
+        base_preset: Polymaker PLA - INDX
+        base_source: user
+        status: draft
+        tuned:
+          temperature: 207
+          first_layer_temperature: 217
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.98
+          pressure_advance: 0.027
+          retract_length: 0.8
+          retract_speed: null
+          max_volumetric_speed: 17.0
+          idle_temperature: null
+        history:
+        - at: 2026-12-21 16:51
+          event: init
+          detail: Bootstrapped from Polymaker PLA - INDX (user)
+  polymaker-pla-matte-wood-brown:
+    brand: Polymaker
+    material: PLA Matte
+    base_material: PLA
+    color_name: Wood Brown
+    color_hex: '#AB7449'
+    color_measured: false
+    recommended:
+      nozzle_min_c: 200
+      nozzle_max_c: 230
+      bed_min_c: 35
+      bed_max_c: 60
+    physical:
+      diameter_mm: 1.75
+      density_g_cm3: 1.31
+      cost_per_kg: 19.99
+      spool_weight_g: 145.0
+      abrasive: false
+      drying: 45-50°C for 4-6h
+      transmission_distance_mm: null
+    notes: 'Polymaker Panchroma Matte PLA Wood Brown; catalog hex #AB7449 & TD 0.2 (unmeasured swatch);
+      XL 0.25mm settings copied from calibrated Polymaker PLA Matte Peach
+
+      [2026-12-21 16:51 xl-025] Copied Polymaker Matte Peach''s calibrated XL 0.25mm values; not individually
+      tested on this spool'
+    updated_at: 2026-12-21 16:51
+    created_at: 2026-12-21 16:51
+    calibrations:
+      xl-025:
+        preset_name: Polymaker PLA Matte Wood Brown @XL - Cryo
+        base_preset: Polymaker PolyTerra PLA @XL
+        base_source: vendor
+        status: tuned
+        tuned:
+          temperature: 225
+          first_layer_temperature: 230
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.99
+          pressure_advance: 0.07
+          retract_length: 0.4
+          retract_speed: 40
+          max_volumetric_speed: 8.3
+          idle_temperature: 70
+        history:
+        - at: 2026-12-21 16:51
+          event: init
+          detail: Bootstrapped from Polymaker PolyTerra PLA @XL (vendor)
+        - at: 2026-12-21 16:51
+          event: apply
+          detail: 'temperature: 215 -> 225; first_layer_temperature: 225 -> 230; bed_temperature: 35 ->
+            35; first_layer_bed_temperature: 35 -> 35; extrusion_multiplier: 1.0 -> 0.99; pressure_advance:
+            0.08 -> 0.07; retract_length: 0.8 -> 0.4; retract_speed: None -> 40; max_volumetric_speed:
+            17.0 -> 8.3; idle_temperature: 70 -> 70 | Copied Polymaker Matte Peach''s calibrated XL 0.25mm
+            values; not individually tested on this spool'
+      indx:
+        preset_name: Polymaker PLA Matte Wood Brown - INDX
+        base_preset: Polymaker PLA - INDX
+        base_source: user
+        status: draft
+        tuned:
+          temperature: 207
+          first_layer_temperature: 217
+          bed_temperature: 35
+          first_layer_bed_temperature: 35
+          extrusion_multiplier: 0.98
+          pressure_advance: 0.027
+          retract_length: 0.8
+          retract_speed: null
+          max_volumetric_speed: 17.0
+          idle_temperature: null
+        history:
+        - at: 2026-12-21 16:51
+          event: init
+          detail: Bootstrapped from Polymaker PLA - INDX (user)

@@ -24,11 +24,11 @@ ones can't; most models stop after stage 2 or 3.
 | Stage | Who | What | Output |
 |---|---|---|---|
 | 1. Auto | Claude | `prepare MODEL --height H --printer P --out jobs/<model>-<H>mm-<printer>` | job folder, PASS/FAIL, preview |
-| 2. Review | both | preview.png + REVIEW.md + `audit JOB` (macro zoom of top hidden/off-valley/underside bleeds + 6-view map incl. top & bottom). Fix **inventory** first (a missing color is not a paint problem). | list of problem features + `audit_macro.png` |
+| 2. Review | both | preview.png + REVIEW.md + `qa JOB --no-vlm` (depth-peeled occluder-culled pockets, contact zones, AO cavities, 8-view exterior sweep; optional live Gemini VLM without `--no-vlm`) + `audit JOB`. Fix **inventory** first (a missing color is not a paint problem). | list of problem features + `qa_macro_sheet.png` |
 | 3. Rules | Claude | Features the texture or shape **does** carry: `edits/` (reclassify, enclosure), `parts/` (segment, contour, band, shape features), `snap-seams` (valley-floor min-cut + sub-triangle smoothing), plus `checks:` written from the user's description. Re-run into `-v2`, `-v3`... | PASS + renders |
 | 3b. AI (optional) | Claude | Faint features: `propose JOB --find "eyebrows=yellow"` on gojo. Review `inspect/propose/` with the user before `--overrides`. Not for no-signal features. | suggestions, checked like rules |
 | 4. Strokes / Paint-Zoom | user | For no-signal features or fine touch-ups, run `paint-zoom FILE.3mf --scale 2.5 [--contrast]` to create an enlarged painting copy so tiny bleeds and creases are huge in PrusaSlicer without touching the printable 3MF's scale, pins, or pauses; paint and save. | saved 3MF |
-| 5. Keep / Transfer paint | Claude | `keep-paint JOB SAVED.3mf --out overrides/<model>-strokes.npz [--as-seeds]` (now scale-aware!) OR `transfer-paint ZOOM_SAVED.3mf TARGET.3mf --out NEW.3mf` (copies exact sub-triangle paint back onto a printable/split 3MF while preserving scale, pins, and `M601` pauses). Re-run `audit` before handoff. | PASS + clean `audit_macro.png` |
+| 5. Keep / Transfer paint | Claude | `keep-paint JOB SAVED.3mf --out overrides/<model>-strokes.npz [--as-seeds]` (now scale-aware!) OR `transfer-paint ZOOM_SAVED.3mf TARGET.3mf --out NEW.3mf` (copies exact sub-triangle paint back onto a printable/split 3MF while preserving scale, pins, and `M601` pauses). Re-run `qa JOB --no-vlm` (and `--verify` on any suspect tile) before handoff. | check PASS + `qa_macro_sheet.png` judged clean (`--no-vlm` says NEEDS REVIEW: you are the judge) |
 | 6. Hand off | user | Open the newest job in PrusaSlicer, check, slice and print. Claude never prints. | |
 
 What runs every time, with no setup: enclosed-cavity unification, merging of specks smaller than the
@@ -63,6 +63,17 @@ lower teeth just inside. When the user marks up a screenshot, encode their parts
    can't fix these; tell the user.
 
 ## Tools
+
+**3-Stage Paint-QA Gate** (`indx_pipeline.py qa`, `indx/semantic_audit.py`, `indx/audit_vlm.py`). Run before handing any painted `.3mf` back to the user so hidden bleeds (e.g., forearm behind a held prop, grip contact bleeds, under-chin/sleeve cavities) never slip past:
+```bash
+# Agent-native / offline ($0 API, ~10s CPU — works in Antigravity, Claude Code, Codex, etc.)
+indx_pipeline.py qa JOB --no-vlm                    # renders qa/qa_exterior_8views.png & qa/qa_macro_sheet.png
+indx_pipeline.py qa JOB --verify M2,M6,M7           # ~1-2s offline Wide | Macro Paint | Macro Clay 3D strips
+
+# Autonomous Gemini VLM mode (~$0.01-$0.02/model; Flash-Lite screen -> Boss Paint+Clay judge)
+GEMINI_API_KEY="..." indx_pipeline.py qa JOB [--boss-model 3.8-flash]
+```
+Inspect `qa/qa_exterior_8views.png` and `qa/qa_macro_sheet.png` directly (pink-badged `OCC-CULLED` tiles strip foreground props over a slate-blue background = empty space, not white filament). Use `--verify` whenever you need Clay 3D relief alongside paint to distinguish real dark paint from shadows.
 
 **Check pass** (`indx/check.py`). The automatic second pass. `prepare` runs it on every job (the
 generic checks only, without a parts file), prints PASS/FAIL, writes it to REVIEW.md and report.json, and renders
@@ -130,8 +141,12 @@ Patch ids depend on the model, `--height`, texture and settings; re-segment afte
 **Openness / x-ray** (`indx/visibility.py`). `prepare` casts 48 rays from every face to measure
 how much open space it can see (0 = fully enclosed, 1 = fully open). This takes ~12 s for 1.8M
 faces with embreex. Enclosed patches (`--enclosed 0.15`, the default) automatically get their
-majority filament: on roar this made the whole mouth pouch red with no edit. The patches are
-listed in `report.json` → `enclosed_patches`.
+majority filament: on roar this made the whole mouth pouch red with no edit. Only the patch's
+noise changes: a same-color region that runs in from an open face of that color keeps it. An enclosed
+patch can be a **contact gap**, not a cavity (arm on shirt, leaf on chest). There the texture is right on
+both sides, and one majority painted bellsprout's hidden arm and leaf sides black (v4/v5, 2026-12-21).
+Neither curvature sign nor gap width told the gap from roar's mouth. The patches are listed in
+`report.json` → `enclosed_patches`.
 
 **Inspect** (`indx_pipeline.py inspect JOB ...`):
 ```bash
@@ -267,6 +282,37 @@ steps" in the Bosnia section below.
 - A job's `rerun` must reproduce it. v5's had silently dropped `--edits`; reruns now carry every
   input as an absolute path. To verify a refactor, re-run the newest job into the scratchpad and diff
   labels against its state.npz (roar v5: 8 faces, 0.005 mm², all from the speck merge).
+
+## Ragged edges on smooth skin (`smooth-edges`, `prepare --smooth-edges`, `indx/edge_smooth.py`)
+Bellsprout v8 (2026-12-21): the user hand-cleaned 0.2-0.6 mm teeth along sideburns, brows and the mustache.
+They come from texture noise, not coarse mesh (edge triangles were 0.2 mm). `snap-seams`' sub-triangle polish
+only lets the ring of triangles touching the edge change: 5 passes left the teeth, 20-60 passes made chunks and
+notches. `smooth-edges` smooths a per-color vertex field (screened Poisson, 0.35 mm) over every face within 1 mm
+of an edge and splits faces where the colors cross, with a per-color shift that keeps each color's area
+(changes stayed under 3 mm² per color on 32k mm²). Roughness on the face: 1.04 -> 0.85 rad/mm (snap-seams 0.82,
+but it left the teeth); sideburn 0.64 -> 0.44.
+- Don't pin vertices on "sharp" edges: ~1% of a Meshy mesh's edges bend over 35° from noise, and pinning them
+  left specks along the edge.
+- Blush hatching is one piece joined at its base, so a whole-piece thinness test misses it, and a medial-axis
+  test also holds the ragged edge. What works: shrink each color 0.4 mm and grow it back; long (>= 1.5 mm)
+  parts that don't come back are strokes or gaps and are held; short ones are teeth.
+- **Hold a 1 mm zone around hand paint, not just the painted faces** (`zone_mm`). The user cleans an edge by
+  painting one side; the faces on the other side are their edge too. The first v9 smoothed them: 1,664 of 1,717
+  shoe changes and 1,205 of 2,276 head changes sat within 0.3 mm of their strokes, and the user judged their
+  eyes and shoes better. Same rule as merge-save's 2 mm hand zone.
+- Tests: `tests/test_edge_smooth.py` (square teeth 0.198 -> 0.037 mm wobble; comb of 0.6 mm strokes stays
+  100%, 91% without the guard; held faces byte for byte).
+
+## Drawn strokes must survive the slicer (blush hatching, bellsprout v10, 2026-12-21)
+Meshy's blush hatching (0.3-0.6 mm strokes and gaps) looked right in paint renders but sliced into broken dashes:
+per layer, a stroke crosses the outer wall for width / |sin(angle to the layers)|, and the median run was 0.57 mm
+(under 0.8 mm for 72% of runs; the skin gaps between strokes the same). Measure runs on slice contours
+(`jobs/_bellsprout/layer_runs.py`), not area. Fix that worked (`jobs/_bellsprout/blush.py`): keep the strokes'
+angle and the blush's extent, draw 3-4 bold strokes sized so every layer crosses each stroke and each gap for
+>= 1 mm, with ends cut along the layers (a tapered tip gives slivers), painted at 64 sub-triangles per face on
+red/skin faces only. Median run 0.57 -> 1.11 mm; verify on G-code with `gcode-face` (continuous bars per layer).
+Patch the user's latest save directly and make the job with `settings SAVE --out JOB` so their paint and
+presets stay byte for byte (they had changed skin to Wood Brown).
 
 ## Part seams & sub-triangle splitting (`snap-seams`, `indx/seams.py`, `indx/subpaint.py`)
 Color-transfer and dilated-groove fills routinely misplace seams between sculpted parts in two ways:
