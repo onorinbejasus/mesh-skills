@@ -1,0 +1,139 @@
+# Clean targeted paint rules for chibi-gulpin-v3-reinforced.glb at --height 150, indx-gulpin.yaml (T6 = Overture Gray).
+# Keeps the symmetric GLB Pastel Peach jacket yoke/lapels intact (no destructive placket boxes!).
+# Mouth cavity, 5 gray buttons + zipper, two-tone brown/black eyes, and two-tier edge smoothing run in jobs/_gulpin/v11_build.py.
+edits:
+  # 1. Clean jacket hem underside bleeds back to black (strictly flat downward hem & -X wall behind right thumb)
+  - name: jacket bottom hem underside bleed (strictly below Z=32.5, downward normal) -> black
+    region: {box: {min: [-23.0, -25.0, 26.5], max: [17.2, 15.0, 32.5]}, normal: {dir: [0, 0, -1], min: 0.60}}
+    only: [matte pastel peach, wood brown, overture gray]
+    to: black
+  - name: lower front jacket placket peach bleed (strictly below yoke Z=47.5) -> black
+    region: {box: {min: [-18.0, -24.0, 28.0], max: [14.6, -12.0, 47.5]}}
+    only: [matte pastel peach]
+    to: black
+  - name: right-arm (-X) jacket side wall bleed behind curled thumb (outward -X normal) -> black
+    region: {box: {min: [-23.6, -9.0, 28.5], max: [-20.2, 8.0, 37.0]}, normal: {dir: [-1, 0, 0], min: 0.15}}
+    only: [matte pastel peach, wood brown]
+    to: black
+
+  # 2. Separate skin (Wood Brown, matching Bellsprout) from tan jacket yoke (stays Matte Pastel Peach)
+  - name: face, ears, upper neck skin -> wood brown
+    region: {box: {min: [-40.0, -40.0, 67.5], max: [40.0, 40.0, 120.0]}}
+    only: [matte pastel peach]
+    to: wood brown
+  - name: lower neck inside sherpa collar -> wood brown
+    region: {box: {min: [-9.5, -10.5, 64.5], max: [8.5, 4.0, 68.0]}}
+    only: [matte pastel peach]
+    to: wood brown
+  - name: left hand skin (excluding flat downward jacket hem and outward -X jacket wall) -> wood brown
+    region: {box: {min: [-35.0, -22.0, 26.5], max: [-20.8, 10.0, 38.5]}, outside: {box: {min: [-23.6, -11.5, 28.5], max: [-20.2, 8.0, 37.0]}, normal: {dir: [-1, 0, 0], min: 0.15}}}
+    only: [matte pastel peach]
+    to: wood brown
+  - name: left hand hem cleanup (downward flat hem beside fist) -> black
+    region: {box: {min: [-23.0, -11.5, 29.5], max: [-20.5, -3.2, 31.8]}, normal: {dir: [0, 0, -1], min: 0.65}}
+    only: [wood brown]
+    to: black
+  - name: right hand skin (excluding flat downward jacket hem) -> wood brown
+    region: {box: {min: [14.4, -22.0, 26.5], max: [32.0, 0.5, 38.5]}, outside: {box: {min: [14.2, -16.0, 29.8], max: [17.2, 5.0, 31.8]}, normal: {dir: [0, 0, -1], min: 0.65}}}
+    only: [matte pastel peach]
+    to: wood brown
+
+  # 3. Remove Meshy's bulky Levi's pocket tab cleanly (black below yoke seam, pastel peach above)
+  - name: remove levis pocket tab on black jacket -> black
+    region: {box: {min: [-0.2, -21.0, 49.8], max: [3.2, -17.2, 54.8]}}
+    only: [overture burgundy, matte pastel peach]
+    to: black
+  - name: restore pastel peach yoke above removed levis tag -> matte pastel peach
+    region: {box: {min: [-0.2, -21.0, 54.8], max: [3.2, -17.2, 56.2]}}
+    only: [overture burgundy]
+    to: matte pastel peach
+
+  # 4. Glasses frame (front, top bevel, inner ring, undersides, temples) -> solid black via thin: 8.5
+  - name: glasses frame (all angles, undersides & top bevels) -> black
+    region: {box: {min: [-26.5, -32.0, 84.0], max: [18.5, -12.0, 101.8]}, thin: 8.5}
+    only: [white, wood brown, matte pastel peach, overture gray]
+    to: black
+  - name: glasses left nose-side rim trapped brown island -> black
+    region: {box: {min: [-13.0, -23.6, 86.5], max: [-11.0, -20.8, 89.8]}}
+    only: [wood brown]
+    to: black
+  - name: glasses right nose-side rim trapped brown island -> black
+    region: {box: {min: [-4.3, -26.0, 87.4], max: [-1.7, -24.1, 90.5]}}
+    only: [wood brown]
+    to: black
+  - name: glasses lower-right rim isolated brown dot -> black
+    region: {box: {min: [0.5, -27.5, 85.4], max: [3.2, -25.4, 87.2]}}
+    only: [wood brown]
+    to: black
+  - name: glasses front top-bevel brown specks (strictly in front of forehead, y < -26.2) -> black
+    region: {box: {min: [-16.0, -32.0, 95.5], max: [12.0, -26.2, 100.5]}}
+    only: [wood brown]
+    to: black
+  - name: glasses bridge and hinge white slivers (strictly in front of eyes, y < -24.2) -> black
+    region: {box: {min: [-14.0, -32.0, 86.0], max: [14.0, -24.2, 100.0]}}
+    only: [white]
+    to: black
+  - name: nose-bridge tucked white speck on brown skin ([-9.7, -21.9, 93.5]) -> wood brown
+    region: {box: {min: [-10.6, -22.8, 92.6], max: [-9.0, -21.2, 94.3]}}
+    only: [white]
+    to: wood brown
+  - name: glasses bridge underside white specks -> black
+    region: {box: {min: [-12.6, -23.4, 92.8], max: [-10.6, -21.5, 96.2]}}
+    only: [white]
+    to: black
+
+  # 5. Clean 360° white shoe midsoles (all Z <= 3.00 mm white)
+  - name: shoe white midsoles 360 deg (Z <= 3.00 mm) -> white
+    region: {box: {min: [-30.0, -25.0, -0.5], max: [25.0, 15.0, 3.00]}}
+    only: [black, overture gray]
+    to: white
+  - name: shoe upper above midsole lip (Z > 3.00 mm) -> black
+    region: {box: {min: [-30.0, -25.0, 3.00], max: [25.0, 15.0, 5.0]}}
+    only: [white, overture gray]
+    to: black
+
+  # 6. Stray white whisker specks on chin beard -> black
+  - name: beard chin white whisker specks -> black
+    region: {box: {min: [-10.0, -28.0, 68.5], max: [8.0, -20.0, 76.5]}}
+    only: [white, overture gray]
+    to: black
+
+  # 7. Clean Gulpin stray specks while preserving sleeping eyes
+  - name: gulpin lower mouth-bump AO specks -> matte army green
+    region: {box: {min: [-8.5, -28.0, 123.5], max: [-2.0, -20.0, 134.5]}}
+    only: [black, overture gray]
+    to: matte army green
+  - name: gulpin upper mouth-bump AO speck -> matte army green
+    region: {box: {min: [-2.8, -28.0, 130.5], max: [1.5, -20.0, 134.5]}}
+    only: [black, overture gray]
+    to: matte army green
+  - name: gulpin crown white dot -> matte army green
+    region: {box: {min: [-6.0, -8.0, 140.5], max: [-1.0, -2.5, 143.5]}}
+    only: [white, overture gray]
+    to: matte army green
+  - name: gulpin left base rim black sliver -> matte army green
+    region: {sphere: {center: [-18.7, -7.1, 124.8], radius: 1.5}}
+    only: [black]
+    to: matte army green
+
+  # 8. Tidy nape hairline spike, stray burgundy hem speck, temple smudge (strictly below brow), S1 & S2
+  - name: nape hairline spike behind neck -> black
+    region: {box: {min: [-2.0, 8.0, 72.5], max: [4.0, 14.0, 75.5]}}
+    only: [wood brown]
+    to: black
+  - name: stray burgundy hem speck on right hip ([-12.4, -13.4, 33.5]) -> black
+    region: {sphere: {center: [-12.4, -13.4, 33.5], radius: 2.0}}
+    only: [overture burgundy]
+    to: black
+  - name: left temple black smudge on thick forehead skin strictly below eyebrow -> wood brown
+    region: {box: {min: [-26.0, -18.5, 94.0], max: [-22.8, -10.0, 97.6]}, thick: 20.0}
+    only: [black]
+    to: wood brown
+  - name: isolated right-hem brown speck beside fist (S2) -> black
+    region: {sphere: {center: [-21.3, -1.9, 30.7], radius: 2.0}}
+    only: [wood brown]
+    to: black
+  - name: pinched brown sliver trapped between brow and top glasses rim (S1) -> black
+    region: {sphere: {center: [2.1, -26.0, 100.7], radius: 2.0}}
+    only: [wood brown]
+    to: black

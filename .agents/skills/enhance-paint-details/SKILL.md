@@ -400,6 +400,12 @@ The user approved the results: "Looks much better!", and only a few manual fixes
   6 nearly closed. Judge text on the G-code, not the paint render: `indx_pipeline.py gcode-face` (`indx/engrave.py: render_gcode_face`)
   draws the frontmost outer wall per layer. The user saw the ragged letters only in the sliced preview.
 
+## Concave-groove hardware, pipeline order & lighting-balanced details (`chibi-gulpin` v10–v18)
+- **Buttons/rivets via 3D concave-groove flood-fill, not flat planes:** Flat-plane height fitting (`h > 0.14 mm`) spills halos and curved-placket tails around buttons. Compute local physical-scale signed mean curvature (`sculpt.mean_curvature_field(sub, radius_mm=0.22)`) and flood-fill from the button center stopping strictly at the 360° concave base groove (`H < -0.45 rad/mm`); track curved sculpted zipper teeth via oscillating high curvature (`|H| > 0.75`) while excluding smooth flat inner collar facings (`|H| < 0.45`).
+- **Pipeline order is strict:** `semantic edits → valley-floor snap-seams → smooth-edges (protecting eyes/mouth/buttons) → gentle scoped micro-smooth → post-smooth isolated-speck sweep`. Running `snap-seams` after `smooth-edges` destroys screened-Poisson smoothing; running strong global `smooth-edges` without protecting eyes smears tiny `< 2 mm²` inner scleras onto eyelids and bleeds lighter colors across `< 35°` Meshy fillets (beard/cheek, ear/nape, shirt hem/pants, sherpa/yoke, hat/hair).
+- **Mask new hardware/detail slots over a verified prior `.3mf`:** Introducing a neutral slot (like Gray) during global `prepare` contaminates dark AO creases on hands, mustaches, and eyebrows. Load the verified prior `.3mf`, apply targeted upgrades inside explicit masks (`np.where(allowed_scope, new_codes, prev_codes)`), and assert `0` changed faces outside scope.
+- **Side-balanced lighting normalization:** Meshy GLB textures bake directional studio shadows (e.g., `L = 23–34` on one half of a chin vs `L = 35–55` on the other). Normalize lightness thresholds separately on left/right halves around the head's true centerline (`X_center`, not `X = 0`) and verify thin strokes (`>= 1 mm` runs) on `0.15 mm` sliced outer-wall G-code (`indx_pipeline.py gcode-face`).
+
 ## Don'ts
 - Don't relax `--min-island`, `--regions` or the size thresholds globally to rescue one feature.
 - Don't overwrite a project the user saved from PrusaSlicer; keep their paint with `keep-paint`.
