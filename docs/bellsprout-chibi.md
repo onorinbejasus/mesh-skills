@@ -8,7 +8,7 @@ Both prints were started on 2026-12-21. How they came out is not recorded yet.
 | Part | Project | Printer | Slice |
 |---|---|---|---|
 | Figure | `jobs/bellsprout-chibi-150mm-indx-v11/` | INDX | 7h 57m, 119.1 g, 1,056 tool changes |
-| Glasses | `jobs/bellsprout-chibi-glasses-150mm-xl/` | XL 0.25 | 8m, 0.64 g, 1 tool change |
+| Glasses (v3) | `jobs/bellsprout-chibi-glasses-150mm-xl-v3/` | XL 0.25 | 12m 12s, 0.99 g, 1 tool change |
 
 `jobs/`, `manual/` and `overrides/` are not in git. On this Mac:
 - The v11 3MF is the user's own save (2026-12-21 19:47) and is the version that was printed. Its paint and
@@ -52,12 +52,24 @@ The black browline glasses were too thin to print on the figure, so they are a s
 The scripts are in `jobs/_bellsprout/glasses/`. To rebuild after changing `design.py`:
 ```bash
 .venv/bin/python jobs/_bellsprout/glasses/design.py
+.venv/bin/python jobs/_bellsprout/glasses/check_fit.py
 .venv/bin/python jobs/_bellsprout/glasses/render.py
 .venv/bin/python jobs/_bellsprout/glasses/make_3mf.py jobs/NEW_FOLDER
 ```
 - Colors: black (T4) brow bar, end pieces and temples; white (T5) lower rims in place of the clear ones.
 - It prints upside down, with the brow bar and temples flat on the bed, a 3 mm brim and no supports.
-- The rim stops where the Bellsprout's lips press on the cheek, and the temple on that side is a short stub.
-- Smallest gap to the figure in the model: 0.17 mm. Glue at the bridge, the long temple's tip and the stub.
+- v1 (`jobs/bellsprout-chibi-glasses-150mm-xl/`, `design_v1.py`) was too thin, and its Bellsprout side was cut:
+  an open lower rim and a stub for a temple. The user asked for thicker, complete frames.
+- v2 (`design_v2.py`) was thicker (white rims 0.9 to 1.4 mm wide, temples 1.0 to 1.5) with nothing cut, but its lenses
+  were pinched at the lower outer corner to avoid the Bellsprout's lips. The user found them not round enough and
+  the white part too small.
+- v3 has nearly circular lenses (12.1 x 11.2 mm openings), white up to 3 mm above the eye line and flush with the
+  black (both 1.4 mm wide, 1.9 mm deep). At the rim's depth the lip leans out in front of the cheek, so the rim
+  tucks behind it. **Measure obstacles at the part's own depth, not from a front depth map.** The front sits 1.1 mm
+  toward the free side, and the rims cover the black outer corners of the eyes.
+- Both temples reach above the ears. On the Bellsprout side there is a gap between its head and the hair.
+- `check_fit.py` measures the gaps and searches for a way to slide the pair on. Smallest gap in the model: 0.17 mm.
+  To put them on, come from the front and slightly above with the temple tips tilted down about 15 degrees, then
+  level them while pushing back. Glue at the bridge and the temple tips.
 
 The method for any add-on part is in [WORKFLOW.md](WORKFLOW.md), "Parts printed separately".
