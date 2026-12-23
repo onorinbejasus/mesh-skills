@@ -262,6 +262,20 @@ There is no command for this yet. Copy the scripts of the worked example, `jobs/
 5. **Check collisions both ways:** no sampled point inside the figure, and a gap of about 0.15 mm at the glue points.
 6. **Show it on the figure** from the front, above and both sides before printing.
 
+## 5d. Raised lettering on a base (optional)
+Names or a date on a flat base. There is no command for this yet: copy `jobs/_couple/lettering.py` and change the text
+in `design()` (worked example: [chibi-couple.md](chibi-couple.md)).
+1. **Start from the user's newest save.** The letters are extra volumes inside the same object, each with its own
+   filament, so the figure's paint stays exact and each piece can be recolored or deleted in PrusaSlicer.
+2. **Paint the base faces under the letters in the letter color** as well, so that the paint on the base agrees with the
+   letters. If a letter is deleted later, that paint stays on the base.
+3. **Sizes that sliced cleanly** with the 0.4 nozzle and 0.2 mm layers, in Arial Rounded Bold: 5 mm capitals raised
+   0.3 mm on the wall with 0.35 mm extra letter spacing, and 5.6 mm capitals raised 0.7 mm (3 layers) on top with
+   0.25 mm extra. Without the extra spacing, "ry" and "rs" were 0.13 to 0.20 mm apart.
+4. **Check the slice**, not just the render: `gcode-face` for the wall, and the sliced layers from above for the top. `gcode-face`
+   leaves curved (G2/G3) moves blank, so a white strip on the wall is not a missing wall by itself.
+5. **Expect more tool changes.** Two colors on the wall and one on top added 51 changes, 21 minutes and 3.6 g.
+
 ## 6. Print
 Open the newest job's `.3mf`, check the paint, orientation and supports, slice, and send it to the
 printer yourself.

@@ -406,6 +406,22 @@ The user approved the results: "Looks much better!", and only a few manual fixes
 - **Mask new hardware/detail slots over a verified prior `.3mf`:** Introducing a neutral slot (like Gray) during global `prepare` contaminates dark AO creases on hands, mustaches, and eyebrows. Load the verified prior `.3mf`, apply targeted upgrades inside explicit masks (`np.where(allowed_scope, new_codes, prev_codes)`), and assert `0` changed faces outside scope.
 - **Side-balanced lighting normalization:** Meshy GLB textures bake directional studio shadows (e.g., `L = 23–34` on one half of a chin vs `L = 35–55` on the other). Normalize lightness thresholds separately on left/right halves around the head's true centerline (`X_center`, not `X = 0`) and verify thin strokes (`>= 1 mm` runs) on `0.15 mm` sliced outer-wall G-code (`indx_pipeline.py gcode-face`).
 
+## Contact seams, lower lids and lettering (chibi couple v3-v6, 2026-12-23)
+Worked example: `docs/chibi-couple.md`; scripts `jobs/_couple/seamfix.py` and `lettering.py` (local only).
+- **Rough strips at contact creases.** Where Meshy fused two parts (hair on a lapel, an arm on hair, a neck in a collar) it
+  leaves a 0.2 to 0.5 mm strip of tiny jagged triangles. `smooth-edges` starts no band on edges over 35 degrees, so
+  the color there alternates tooth by tooth. Give the whole strip to the darker neighbor, then smooth its edge with
+  `crease_deg=181`. Hold lips, eyes, rings, glasses and thin straps, or they get wavy or are eaten.
+- **Decide a patch's owner from the clay render, not from its neighbors' colors.** A skin-colored patch between her hair
+  and his suit was first painted gray. The sculpt shows that it is hair.
+- **Lower lids:** split skin from eye in 0.15 mm columns at the height that misclassifies the least paint, then fit a spline.
+  Fitting the lid from the sculpt picked up his glasses frame instead.
+- **After recoloring a patch, clean the split faces around its rim.** They keep crumbs of the old color.
+- **Hand-off order:** `qa --no-vlm`, `audit`, then the `paint-judge` agent on every new painted version, including one that only
+  fixes the judge's last findings: the v4 fixes caused new faults. Give it the previous version, the earlier
+  findings by coordinate and the deliberate choices.
+- **Raised lettering** goes in as separate volumes on top of the user's save (docs/WORKFLOW.md 5d).
+
 ## Don'ts
 - Don't relax `--min-island`, `--regions` or the size thresholds globally to rescue one feature.
 - Don't overwrite a project the user saved from PrusaSlicer; keep their paint with `keep-paint`.

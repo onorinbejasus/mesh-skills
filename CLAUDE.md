@@ -209,6 +209,12 @@ Tested on roar and on the kneeling figurine (`jobs/manfig-120mm-xl-cut-ai`, wher
 the feature's own axes, as extrusions along one axis so they lie flat without supports. Method in `docs/WORKFLOW.md` 5c,
 worked example `docs/bellsprout-chibi.md` (scripts `jobs/_bellsprout/glasses/`, local only).
 
+**Raised lettering on a base** (names, dates): separate volumes inside the same object, added to the user's newest save so their
+paint stays exact. Method in `docs/WORKFLOW.md` 5d, worked example `docs/chibi-couple.md` (script `jobs/_couple/lettering.py`, local only).
+
+**Before handing over any painted job**, also run the `paint-judge` agent (`.claude/agents/paint-judge.md`) against the previous
+version, after `qa` and `audit` (the user's request, 2026-12-23).
+
 ## Getting models from Meshy
 Use the `meshy` skill. Confirm paid stages with the user before spending credits.
 - For standard `prepare` runs, a **textured GLB** (`geometry_resolution: "4k"`, `should_remesh: false` for multi-character figurines) is all you need—`prepare` segments colors directly against `config/printers/*.yaml`.
