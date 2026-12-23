@@ -25,6 +25,7 @@ import json
 import re
 import zipfile
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -37,6 +38,7 @@ from scipy.spatial import cKDTree
 from . import colorize as C
 from . import details as D
 from . import sculpt as SC
+from . import subpaint as SP
 from . import threemf as T3
 from . import userpaint as UP
 
@@ -740,50 +742,17 @@ def _render_sub_ortho(
     return im
 
 
+@lru_cache(maxsize=200_000)
+def _sub_code_leaves(code: str, base: int):
+    """Leaf slots of one code and the inverse of each leaf's barycentric corner matrix."""
+    lv = SP.leaves(code, base)
+    return np.array([slot for _, slot in lv]), np.linalg.inv(np.stack([tri.T for tri, _ in lv]))
+
+
 def _eval_sub_code(code: str, base: int, b0: float, b1: float, b2: float) -> int:
-    """Evaluate PrusaSlicer TriangleSelector hex code at barycentric (b0, b1, b2) of (v0, v1, v2)."""
-    tree = UP._parse(UP._bits(code))
-    p = np.array([b0, b1, b2], dtype=np.float64)
-    # Initial triangle vertices in barycentric space
-    t0 = np.array([1.0, 0.0, 0.0])
-    t1 = np.array([0.0, 1.0, 0.0])
-    t2 = np.array([0.0, 0.0, 1.0])
-
-    def _in_tri(pt, a, b, c):
-        # 2D sign test on first two barycentric coords
-        d1 = (pt[0] - b[0]) * (a[1] - b[1]) - (a[0] - b[0]) * (pt[1] - b[1])
-        d2 = (pt[0] - c[0]) * (b[1] - c[1]) - (b[0] - c[0]) * (pt[1] - c[1])
-        d3 = (pt[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (pt[1] - a[1])
-        has_neg = (d1 < -1e-9) or (d2 < -1e-9) or (d3 < -1e-9)
-        has_pos = (d1 > 1e-9) or (d2 > 1e-9) or (d3 > 1e-9)
-        return not (has_neg and has_pos)
-
-    def _walk(node, a, b, c):
-        if node[0] == "leaf":
-            return node[1] or base
-        _, split, special, kids = node
-        # Rotate vertices so `special` side is edge (a, b) per PrusaSlicer TriangleSelector
-        vs = [a, b, c]
-        va, vb, vc = vs[special % 3], vs[(special + 1) % 3], vs[(special + 2) % 3]
-        mab = 0.5 * (va + vb)
-        mbc = 0.5 * (vb + vc)
-        mca = 0.5 * (vc + va)
-        # Creation order in TriangleSelector::split_triangle, reversed for serialized child order:
-        if split == 1:
-            tris = [(vc, va, mab), (vc, mab, vb)][::-1]
-        elif split == 2:
-            tris = [(va, mab, mca), (mab, vb, vc), (mca, mab, vc)][::-1]
-        else:
-            tris = [(va, mab, mca), (mab, vb, mbc), (mca, mbc, vc), (mab, mbc, mca)][::-1]
-        for child, (ta, tb, tc) in zip(kids, tris):
-            if _in_tri(p, ta, tb, tc):
-                return _walk(child, ta, tb, tc)
-        # Fallback: nearest centroid
-        ctrs = [((ta + tb + tc) / 3.0) for ta, tb, tc in tris]
-        best = int(np.argmin([np.linalg.norm(p - ct) for ct in ctrs]))
-        return _walk(kids[best], *tris[best])
-
-    return int(_walk(tree, t0, t1, t2))
+    """Slot of a mmu_segmentation code at barycentric (b0, b1, b2). Child geometry comes from `subpaint`."""
+    slots, inv = _sub_code_leaves(code, base)
+    return int(slots[np.argmax((inv @ np.array([b0, b1, b2])).min(1))])
 
 
 def _grid_sheet(imgs: list[Image.Image], cols: int) -> Image.Image:

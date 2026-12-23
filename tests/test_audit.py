@@ -10,6 +10,7 @@ import numpy as np
 import trimesh
 
 from indx import audit as AU
+from indx import subpaint as SP
 from indx import threemf as T3
 from indx import userpaint as UP
 
@@ -111,6 +112,17 @@ class AuditAndPaintZoomTests(unittest.TestCase):
             ov_path = tdp / "ov.npz"
             res = UP.extract_overrides(baked_zoom, mesh.vertices, mesh.faces, slots, ov_path, T3.mmu_code)
             self.assertEqual(res["faces"], 1)
+
+
+class SubCodeDecodingTest(unittest.TestCase):
+    def test_renderer_reads_what_the_encoder_wrote(self):
+        rng = np.random.default_rng(0)
+        for depth in (1, 2, 3, 4):
+            corners, fold = SP.grid(depth)
+            want = rng.choice([1, 2, 7], len(corners))
+            code = SP.encode(fold(want))
+            got = [AU._eval_sub_code(code, 1, *b) for b in corners.mean(1)]
+            np.testing.assert_array_equal(got, want)
 
 
 if __name__ == "__main__":
